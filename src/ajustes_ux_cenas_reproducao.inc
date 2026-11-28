@@ -735,6 +735,15 @@ static void rSeekr(int op) {
       } else { ajc_vidro(cx - 30, 284, 60, 24, 12, 1); ajcTextoVivo(b, 14, 1, cx - 19, 287, 1); }
       ajcChaveCanto(k);
       return;
+    case AJ_SEEKR_TAMANHO: {
+      float scale = ajustes_seekr_escala(), w = 140 * scale, h = w * 9.0f / 16.0f;
+      float x = anim_clamp(cx, 40 + w * 0.5f, 600 - w * 0.5f) - w * 0.5f;
+      rSeekrBase(cur);
+      ajc_cartaz(x, 276 - h, w, h, 4 + (int)(cur * 5), 1);
+      ajc_foco(x, 276 - h, w, h, 10, 1);
+      snprintf(b, sizeof b, "%d%%", (int)(scale * 100 + 0.5f));
+      ajcTextoVivo(b, 15, 1, x + w * 0.5f - 20, 284, 1);
+      return; }
     case AJ_SEEKR_FITA: {   // a fita de quadros (ligada) x um quadro por vez
       int i;
       rSeekrBase(cur);
@@ -918,7 +927,7 @@ static int ajcNovaReproducao(int sec, int op) {
     case AJ_CW_CONCLUIDO: rPercentual(); return 1;
     case AJ_MANTER_VIDEO: rManter(op); return 1;
     case AJ_SEEKR_LIGADO: case AJ_SEEKR_FITA: case AJ_SEEKR_CHAVE: case AJ_SEEKR_TESTAR: case AJ_SEEKR_AJUSTE:
-    case AJ_MINI_QUALIDADE: case AJ_MINI_DECODER:
+    case AJ_MINI_QUALIDADE: case AJ_MINI_DECODER: case AJ_SEEKR_TAMANHO:
       rSeekr(op); return 1;
 #ifndef __EMSCRIPTEN__
     case AJ_P2P_LIGADO: case AJ_P2P_URL: case AJ_P2P_TESTAR: case AJ_P2P_LIMITE: case AJ_P2P_DESTINO: rP2p(op); return 1;

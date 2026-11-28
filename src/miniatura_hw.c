@@ -61,7 +61,11 @@ void miniatura_preaquecer_cancelar(void) {}
 #define PISO_KB (300L * 1024)        // MemAvailable kept free for the player and the app
 #define SIG_N (32 * 18)
 #define CAB 9                        // result header: 8 bytes pts + 1 flag
-#define NTEX 8
+// Textures for the bar (28/11/2026: 8 flickered the chapter row: it asks for up to 13 a frame plus the strip's 3, so
+// each frame evicted a card still on screen and it blanked until re-uploaded). 576x324 RGBA = ~0.75 MB each.
+#define NTEX 24
+#define TEX_EM_USO_MS 100u          // a texture drawn this recently is never evicted for another
+#define TEX_SUBIDAS_QUADRO 2        // uploads per frame (16 ms), like the CPU route: opening the chapter row never hitches
 #define VIZINHO_SLOTS 30             // the bar shows the nearest made tile up to 5 min away
 // timeline check (OpenSeek timeline.py)
 #define N_ANCORAS 20
@@ -197,7 +201,11 @@ static int diretoGuardarFrame(Job *j, long pts, unsigned char **jpg, int n) {
     Tile *t = &j->tiles[owner];
     t->jpg = *jpg; t->n = n; t->pts = pts; t->revision++;
     *jpg = NULL; j->framePts[owner] = pts; j->feitos++;
-    if (!j->primeiro) j->primeiro = SDL_GetTicks();
+    if (!j->primeiro) {
+      j->primeiro = SDL_GetTicks();
+      printf("[thumbexp] first hardware preview stored (film %ld s, %u ms after the job started)\n", pts / 1000, j->primeiro - j->t0);
+      fflush(stdout);
+    }
     if (job == j) estado = M_PRONTO;
   }
   mini_coverage_offer_frame(&j->coverage, j->framePts, j->n, owner);
@@ -712,15 +720,52 @@ static void dormirGate(const Job *j, int ms) {
 // (22/10: a copy whose frames all threw made decoders in a burst next to the player, whose own decoder then failed).
 static __thread int falhasSeguidas, decodSeguidas;   // per lane
 static int mFalhaRede(long long h);
-static int falhou(const Job *j, int ok, long long h) {
-  if (ok) { falhasSeguidas = 0; decodSeguidas = 0; return 0; }
+// posMs: the film time of the keyframe that failed (-1 = unknown).
+static long faixaRuim[8];   // well-separated failures since the last success (film ms)
+static int nFaixaRuim;
+static int zeradas, feitosNaZerada;   // zero-filled keyframes of the current title (and its made count then)
+static const Job *jobZeradas;
+static int falhou(const Job *j, int ok, long long h, long posMs) {
+  if (j != jobZeradas) { jobZeradas = j; zeradas = 0; }
+  if (ok) { falhasSeguidas = 0; decodSeguidas = 0; nFaixaRuim = 0; return 0; }
   int rede = mFalhaRede(h);
+  if (rede == 3) {
+    // Zero-filled source bytes (validated 206, full length, every byte 0): not the network, not the decoder. The
+    // preview stays missing and the next keyframe goes at once: no backoff, no failure counted. Bounded: a source that
+    // is mostly zeros (40 or more, over 4 times the previews made) stops, so a hollow file is not read end to end.
+    zeradas++;
+    if (zeradas >= 40 && zeradas > 4 * j->feitos) {
+      printf("[miniatura] stopping: %d zero-filled keyframes against %d previews made: this source is unusable here\n", zeradas, j->feitos);
+      fflush(stdout);
+      return 1;
+    }
+    if (zeradas <= 3 || zeradas % 10 == 0) {
+      printf("[readdiag] zero-filled keyframe at %ld s skipped (source damage, %d so far): no backoff\n", posMs / 1000, zeradas);
+      fflush(stdout);
+    }
+    return 0;
+  }
   if (rede == 2) {                      // refused or silent: the debrid is at its connection limit; the player comes first
     printf("[miniatura] stopping: the source refused/stalled a connection (protecting playback)\n"); fflush(stdout);
     return 1;
   }
   if (!rede) {
-    if (++decodSeguidas >= 3) { printf("[miniatura] stopping: %d frames in a row would not decode\n", decodSeguidas); fflush(stdout); return 1; }
+    // 28/11/2026 (Dune near 1:02): a few keyframes that read short or will not parse must not end the title. Their
+    // previews stay missing (coverage marks them failed, so they are not asked for again) and the scheduler goes on to
+    // other keyframes. A batch holds neighbouring keyframes, so one bad stretch fails many in a row (Dune: 41
+    // keyframes in 3 bands, 12 in a row from one batch). A failure within 5 min of film of one already counted is the
+    // same stretch: its preview stays missing, nothing else. Only well-separated failures count: back off 10, 20,
+    // 40 s from the second, stop at the fifth with no success between.
+    ++decodSeguidas;
+    for (int i = 0; i < nFaixaRuim; i++)
+      if (posMs >= 0 && labs(posMs - faixaRuim[i]) < 300000) return 0;
+    if (nFaixaRuim < 8) faixaRuim[nFaixaRuim++] = posMs;
+    if (nFaixaRuim >= 5) { printf("[miniatura] stopping: %d well-separated keyframes failed with no success between (backed off)\n", nFaixaRuim); fflush(stdout); return 1; }
+    if (nFaixaRuim >= 2) {
+      int s = 10 << (nFaixaRuim - 2);
+      printf("[readdiag] %d well-separated keyframes failed (latest at %ld s): backing off %d s, previews made so far are kept\n", nFaixaRuim, posMs / 1000, s); fflush(stdout);
+      dormir(j, s * 1000);
+    } else { printf("[readdiag] keyframe at %ld s failed: preview left missing, moving on\n", posMs / 1000); fflush(stdout); }
     return 0;
   }
   if (++falhasSeguidas >= 4) {
@@ -1322,6 +1367,12 @@ static void *cpuTrabalho(void *u) {
 }
 #endif
 
+int miniatura_exp(void) {
+  char v[PROP_VALUE_MAX] = "";
+  if (__system_property_get("debug.nuvio.thumbexp", v) <= 0) return 0;
+  return atoi(v);
+}
+
 // ---- PRE-WARM: the direct session and its hardware decoder while the title OPENS ----
 // The thumbnail job can only start once the player knows the duration, i.e. once playback runs (measured 23/10:
 // opened 13:53:37.7, playing 13:53:40.7, job 13:53:41.7): too late to create the decoder in silence. So the player
@@ -1350,7 +1401,41 @@ static void *preTrabalho(void *u) {
   pthread_mutex_lock(&muPre);
   int valido = a->geracao == preGeracao;
   pthread_mutex_unlock(&muPre);
-  if (h && valido && !video_pronto() && !video_tocando() && !video_falhou()) dec = mPrepararDecoder(h);
+  int exp = miniatura_exp(), tocando = video_tocando();
+  Uint32 tAberto = SDL_GetTicks();
+  if (h && valido && exp == 1) {
+    // Reader only: the keyframes a first thumbnail pass would read, downloaded, never decoded.
+    static const long T[] = { 60000, 120000, 180000, 240000, 300000, 600000, 900000, 1200000, 1800000, 2400000 };
+    int r = mPreparar(h, T, 10);
+    printf("[thumbexp] 1 reader-only: open %u ms, 10 keyframe reads %u ms (result %d), playback %s\n",
+           tAberto - t0, SDL_GetTicks() - tAberto, r, video_tocando() ? "running" : "not started yet");
+    fflush(stdout);
+  } else if (h && valido && !video_falhou() && (exp == 2 || exp == 3 || exp == 4 || (!video_pronto() && !tocando))) {
+    if (exp == 4) {
+      // TEST ONLY: hold the setup until the film shows its first frame, then 15 s more, so it always lands mid-playback
+      // and clear of the frame-rate display switch (~2-3 s after the first frame, Spider-Man 28/11).
+      Uint32 w0 = SDL_GetTicks();
+      while (!video_tocando() && !video_falhou() && SDL_GetTicks() - w0 < 60000) SDL_Delay(50);
+      SDL_Delay(15000);
+      tocando = video_tocando();
+      printf("[thumbexp] 4 decoder setup held %u ms until playback ran (+15 s)\n", SDL_GetTicks() - w0); fflush(stdout);
+    }
+    Uint32 d0 = SDL_GetTicks();
+    dec = mPrepararDecoder(h);
+    if (exp == 2 || exp == 3 || exp == 4) {
+      printf("[thumbexp] %d decoder %s in %u ms (open %u ms), playback %s at the call\n", exp,
+             dec ? "created" : "not created", SDL_GetTicks() - d0, tAberto - t0, tocando ? "running" : "not started yet");
+      fflush(stdout);
+    }
+    if (exp == 2 && dec) {
+      // Setup only: hold the started decoder (no input) for 10 s so its effect on playback shows on its own.
+      SDL_Delay(10000);
+      printf("[thumbexp] 2 decoder held 10 s without input: closing\n"); fflush(stdout);
+      if (h) mFechar(h);
+      h = 0; dec = 0;
+    }
+  }
+  if (exp == 1 && h) { mFechar(h); h = 0; }
   printf("[miniatura] pre-warm: file %s, hardware decoder %s (%u ms, playback %s)\n", h ? "open" : "not usable",
          dec ? "created" : "not created", SDL_GetTicks() - t0, video_tocando() ? "running" : "not started yet");
   fflush(stdout);
@@ -1363,7 +1448,7 @@ static void *preTrabalho(void *u) {
   return NULL;
 }
 void miniatura_preaquecer(const char *url, const char *cabecalhos) {
-  if (bitsDebug() & 1024) return; // playback-only diagnostic, no thumbnail open/decoder
+  if (bitsDebug() & 1024 || miniatura_exp() == 9) return; // playback-only diagnostic, no thumbnail open/decoder
   if (!url || strncmp(url, "http", 4)) return;
   pthread_mutex_lock(&muPre);
   if (preRodando || !strcmp(preUrl, url)) { pthread_mutex_unlock(&muPre); return; }
@@ -1643,7 +1728,7 @@ static int trabalharDireto(Job *j, long long *hA) {
         for (int k = 0; k < j->n; k++) if (j->slotKey[k] == kf) mini_coverage_mark(&j->coverage, k, MINI_COVER_FAILED);
         pthread_mutex_unlock(&mu);
       }
-      if (falhou(j, ok, *hA)) { free(jpg); snprintf(motivo, sizeof motivo, "reads/decodes failing"); break; }
+      if (falhou(j, ok, *hA, dParaPlay(j, kf))) { free(jpg); snprintf(motivo, sizeof motivo, "reads/decodes failing"); break; }
       if (ok && jpg) {
         pthread_mutex_lock(&mu);
         int before = j->feitos;
@@ -1922,7 +2007,7 @@ static void prepararPixelsDireto(Job *j, long long h, int k, long pts) {
   pthread_mutex_unlock(&mu);
   if (surface) SDL_FreeSurface(surface);
 }
-static struct { GLuint tex; MiniPixKey key; unsigned uso; } texs[NTEX];
+static struct { GLuint tex; MiniPixKey key; unsigned uso; Uint32 vistoMs; } texs[NTEX];
 static unsigned usoTex;
 static int velho;
 
@@ -1938,10 +2023,16 @@ static GLuint texDe(Job *j, int k) {
   MiniPixKey key = { j->g, k, tile->n, tile->pts, tile->revision };
   int livreI = 0;
   for (int i = 0; i < NTEX; i++) {
-    if (texs[i].tex && pixEqual(texs[i].key, key)) { texs[i].uso = ++usoTex; return texs[i].tex; }
+    if (texs[i].tex && pixEqual(texs[i].key, key)) { texs[i].uso = ++usoTex; texs[i].vistoMs = SDL_GetTicks(); return texs[i].tex; }
     if (!texs[i].tex || texs[i].uso < texs[livreI].uso) livreI = i;
   }
   if (!j->tiles[k].jpg) return 0;
+  Uint32 agora = SDL_GetTicks();
+  // Never trade a card on screen for another (that was the flicker): this one waits for a free or stale texture.
+  if (texs[livreI].tex && agora - texs[livreI].vistoMs < TEX_EM_USO_MS) return 0;
+  static Uint32 janelaMs; static int subidas;
+  if (agora - janelaMs >= 16u) { janelaMs = agora; subidas = 0; }
+  if (subidas >= TEX_SUBIDAS_QUADRO) return 0;   // the rest next frame; the decoded picture stays queued
   SDL_Surface *c = pixTake(key);
   if (!c) { pixRequest(key, tile->jpg); return 0; }
   if (texs[livreI].tex) {
@@ -1959,7 +2050,8 @@ static GLuint texDe(Job *j, int k) {
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, c->w, c->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, c->pixels);
   gfx_tex_esquecer(0);  // raw GL binding changed behind the renderer's cache
   SDL_FreeSurface(c);
-  texs[livreI].tex = t; texs[livreI].key = key; texs[livreI].uso = ++usoTex;
+  texs[livreI].tex = t; texs[livreI].key = key; texs[livreI].uso = ++usoTex; texs[livreI].vistoMs = agora;
+  subidas++;
   return t;
 }
 

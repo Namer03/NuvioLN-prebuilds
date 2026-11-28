@@ -199,7 +199,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_SEEKR_LIGADO: return "aj_film";
     case AJ_SEEKR_CHAVE: return "aj_film";
     case AJ_SEEKR_TESTAR: return "aj_film";
-    case AJ_SEEKR_FITA: return "aj_film";
+    case AJ_SEEKR_FITA: case AJ_SEEKR_TAMANHO: return "aj_film";
     case AJ_SEEKR_AJUSTE: return "aj_film";
     case AJ_MINI_QUALIDADE: case AJ_MINI_DECODER: return "aj_film";
     case AJ_IDIOMA: return "aj_languages";

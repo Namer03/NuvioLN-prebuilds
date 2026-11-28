@@ -33,7 +33,7 @@ static const Item TELA[] = {
 #ifndef NV_MINIATURAS
       OPC(AJ_SEEKR_CHAVE), OPC(AJ_SEEKR_TESTAR),   // .tpk: thumbnails made on the TV, no key
 #endif
-      OPC(AJ_SEEKR_FITA),
+      OPC(AJ_SEEKR_FITA), OPC(AJ_SEEKR_TAMANHO),
 #ifdef NV_ANDROID
       OPC(AJ_MINI_QUALIDADE), OPC(AJ_MINI_DECODER),   // thumbnails made on this device
 #endif

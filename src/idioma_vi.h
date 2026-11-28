@@ -5413,6 +5413,8 @@
   T("Tamanho com que as Estatísticas ao vivo abrem pela Central de controle. Completo mostra todas as medidas; Compacto, as principais; Mínimo, uma linha fina. Lembrar o último reabre como você deixou. Com o painel aberto, OK troca o tamanho, Esquerda/Direita trocam o lado e Baixo fixa o painel no tamanho escolhido. Vale só nesta TV.", "Kích thước khi Thống kê trực tiếp mở từ Trung tâm điều khiển. Đầy đủ hiện mọi số đo; Gọn hiện số đo chính; Tối giản là một dòng mảnh. Nhớ lần cuối mở lại như bạn đã để. Khi bảng đang mở, OK đổi kích thước, Trái/Phải đổi bên và Xuống ghim bảng ở kích thước đã chọn. Chỉ áp dụng cho TV này."),
   T("Tamanho com que as Estatísticas ao vivo abrem pela Central de controle. Completo mostra todas as medidas; Compacto, as principais; Mínimo, uma linha fixa no canto. Lembrar o último reabre como você deixou. Com o painel aberto, OK ou Esquerda/Direita trocam o tamanho. Vale só nesta TV.", "Kích thước mà Thống kê trực tiếp mở ra từ Trung tâm điều khiển. Đầy đủ hiển thị mọi số đo; Gọn, các số chính; Tối giản, một dòng mỏng ghim ở góc. Nhớ lần cuối mở lại đúng như bạn đã để. Khi bảng đang mở, OK hoặc Trái/Phải đổi kích thước. Chỉ áp dụng cho TV này."),
   T("Tamanho da interface", "Kích thước giao diện"),
+  T("Tamanho da miniatura", "Kích thước xem trước"),
+  T("Tamanho da miniatura que aparece acima da barra de tempo ao avançar. 100% é o tamanho de sempre; 150% mostra a miniatura Alta sem ampliar.", "Kích thước ảnh xem trước phía trên thanh thời gian khi tua. 100% là kích thước thông thường; 150% hiển thị ảnh thu nhỏ Cao mà không phóng to."),
   T("Tamanho da segunda legenda", "Cỡ phụ đề thứ hai"),
   T("Tamanho da sinopse", "Kích thước tóm tắt"),
   T("Tamanho das estatísticas ao vivo", "Kích thước thống kê trực tiếp"),

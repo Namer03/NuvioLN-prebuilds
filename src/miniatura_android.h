@@ -66,6 +66,12 @@ void miniatura_preaquecer(const char *url, const char *cabecalhos);
 // 1 = this engine takes the title at url (hardware decoder created during the opening load), -1 = its pre-warm is
 // still running (ask again), 0 = not this engine (the title stays on miniatura.c's CPU route).
 int miniatura_hw_aceita(const char *url);
+// TEST SWITCH (28/11/2026, owner: hardware thumbnails during uninterrupted playback). adb shell setprop
+// debug.nuvio.thumbexp N: 0 shipping; 9 no thumbnail work (baseline); 1 second reader only (open + read keyframes,
+// no decoder, no thumbnails); 2 decoder setup only (create/configure/start while playing, held 10 s, closed, no
+// thumbnails); 3 full GPU route with the decoder created even after playback started; 4 as 3, but the decoder setup is
+// deliberately held until 2 s after the first movie frame (test only).
+int miniatura_exp(void);
 // Cancel an unadopted prewarm; late workers close their own handle.
 void miniatura_preaquecer_cancelar(void);
 #endif

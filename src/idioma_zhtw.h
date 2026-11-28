@@ -5413,6 +5413,8 @@
   T("Tamanho com que as Estatísticas ao vivo abrem pela Central de controle. Completo mostra todas as medidas; Compacto, as principais; Mínimo, uma linha fina. Lembrar o último reabre como você deixou. Com o painel aberto, OK troca o tamanho, Esquerda/Direita trocam o lado e Baixo fixa o painel no tamanho escolhido. Vale só nesta TV.", "從控制中心開啟即時統計時使用的大小。完整顯示所有數據；精簡顯示主要數據；最小為一細行。記住上次會依上次的狀態重新開啟。面板開啟時，OK 切換大小，左/右切換側邊，下將面板固定在所選大小。僅對此電視有效。"),
   T("Tamanho com que as Estatísticas ao vivo abrem pela Central de controle. Completo mostra todas as medidas; Compacto, as principais; Mínimo, uma linha fixa no canto. Lembrar o último reabre como você deixou. Com o painel aberto, OK ou Esquerda/Direita trocam o tamanho. Vale só nesta TV.", "從控制中心開啟即時統計時使用的大小。完整顯示所有數據；精簡顯示主要數據；最小是固定在角落的一行細條。記住上次會依你上次留下的大小開啟。面板開啟時，按確定鍵或左／右鍵可切換大小。僅適用於這台電視。"),
   T("Tamanho da interface", "介面大小"),
+  T("Tamanho da miniatura", "預覽大小"),
+  T("Tamanho da miniatura que aparece acima da barra de tempo ao avançar. 100% é o tamanho de sempre; 150% mostra a miniatura Alta sem ampliar.", "快轉時時間軸上方預覽的大小。100% 為一般大小；150% 以原尺寸顯示「高」縮圖。"),
   T("Tamanho da segunda legenda", "第二字幕大小"),
   T("Tamanho da sinopse", "簡介字級"),
   T("Tamanho das estatísticas ao vivo", "即時統計大小"),

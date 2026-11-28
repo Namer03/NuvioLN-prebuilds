@@ -791,6 +791,8 @@ typedef enum {
   // 2 Medium 480, 3 Low 320) and decoder (0 CPU, the default; 1 GPU = the hardware engine, miniatura_hw.c).
   // LOCAL, append-only.
   AJ_MINI_QUALIDADE, AJ_MINI_DECODER,
+  // Size of the seek-bar preview card on screen (owner 28/11/2026): V_SEEKR_TAMANHO, 100% = 384x216. LOCAL, append-only.
+  AJ_SEEKR_TAMANHO,
   AJ_N
 } OpcaoId;
 _Static_assert(DEBRID_RD == 0 && DEBRID_TB == 1 && DEBRID_PM == 2 && DEBRID_AD == 3,
@@ -859,6 +861,9 @@ static const char *V_TB_AUDIO[]  = { "Passthrough", "Áudio do TorBox" };
 static const char *V_QUADROS_TAXA[] = { "Sempre", "Só sem interrupção", "Desligado" };
 static const char *V_MINI_QUALIDADE[] = { "Automática", "Alta", "Média", "Baixa" };
 static const char *V_MINI_DECODER[] = { "CPU", "GPU" };
+// Seek preview size, in steps (ajustes_seekr_escala): 150% = 576x324, the High thumbnail at 1:1.
+static const char *V_SEEKR_TAMANHO[] = { "75%", "90%", "100%", "115%", "130%", "150%" };
+static const float ESC_SEEKR_TAMANHO[] = { 0.75f, 0.90f, 1.00f, 1.15f, 1.30f, 1.50f };
 static const char *V_LIGA_AUTO[] = { "Ligado", "Desligado", "Automático" };
 // Estilo da fileira de formato do player; o indice e o PLR_FMT_* de ajustes.h
 // e o gravado em "plrFormatoLocal".
@@ -2005,6 +2010,7 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Igualar taxa de quadros", V_QUADROS_TAXA, 3),   // local: frameRateMatchLocal (Android)
   ESC("Qualidade das miniaturas", V_MINI_QUALIDADE, 4),   // local: miniaturaQualidadeLocal (Android)
   ESC("Decodificador das miniaturas", V_MINI_DECODER, 2), // local: miniaturaDecoderLocal (Android)
+  ESC("Tamanho da miniatura", V_SEEKR_TAMANHO, 6),       // local: seekrTamanhoLocal
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -2378,6 +2384,7 @@ static const char *CHAVE[] = {
   "torboxAudioModoLocal",   /* was torboxAudioLocal (4 values, 13-14/11): new key, everyone starts on Passthrough */
   "frameRateMatchLocal",
   "miniaturaQualidadeLocal", "miniaturaDecoderLocal",
+  "seekrTamanhoLocal",
 };
 // QUATRO VETORES PARALELOS indexados pelo mesmo enum AJ_*: OPCOES, CHAVE,
 // valor e as secoes. OPCOES ja e declarado [AJ_N], e `valor` aceita inicializacao
@@ -4613,6 +4620,10 @@ static const char *seekrMascarada(void) {
 int ajustes_seekr_habilitado(void) { return valor[AJ_SEEKR_LIGADO] == 0; }
 int ajustes_seekr_ligado(void) { return lig(AJ_SEEKR_LIGADO); }
 int ajustes_seekr_fita(void)   { return lig(AJ_SEEKR_FITA); }
+float ajustes_seekr_escala(void) {
+  int v = valor[AJ_SEEKR_TAMANHO];
+  return v < 0 || v >= (int)(sizeof ESC_SEEKR_TAMANHO / sizeof *ESC_SEEKR_TAMANHO) ? 1.0f : ESC_SEEKR_TAMANHO[v];
+}
 int ajustes_seekr_ajuste_s(void) { return valor[AJ_SEEKR_AJUSTE]; }
 
 // ENDERECO DO SERVIDOR P2P (p2p.h). Mora em p2p.txt na pasta de dados, por
@@ -6593,7 +6604,7 @@ static int somenteDesteAparelho(int op) {
     case AJ_PULAR_ABERTURA: case AJ_PULAR_RESUMO: case AJ_PROXIMO_AUTO: case AJ_PULAR_CREDITOS: case AJ_PROXIMO_CONTAGEM: /* idem: local desta TV */
     case AJ_CAPITULOS: /* idem */
     case AJ_PLR_FORMATO: case AJ_PLR_FORMATO_POS: case AJ_PLR_CODEC: /* o web nao tem a fileira de formato */
-    case AJ_SEEKR_LIGADO: case AJ_SEEKR_FITA: case AJ_SEEKR_AJUSTE: /* o web nao tem o Seekr */
+    case AJ_SEEKR_LIGADO: case AJ_SEEKR_FITA: case AJ_SEEKR_AJUSTE: case AJ_SEEKR_TAMANHO: /* o web nao tem o Seekr */
     case AJ_MENU_EXPLORAR: case AJ_MENU_GUIA: case AJ_MENU_AGENDA: case AJ_MENU_PERFIL:
     // Linha do titulo: o web nao tem, e nenhuma conta pode desliga-las aqui.
     case AJ_NT_IMDB: case AJ_NT_TOMATES: case AJ_NT_AUDIENCIA: case AJ_NT_META:
@@ -7217,7 +7228,7 @@ static int foraDestaPlataforma(int op) {
 #endif
 #ifdef NV_TPK40
   // Tizen 4-5.5: no seek-bar thumbnails, so none of their rows (ajustes_ux_tela.inc).
-  if (op == AJ_SEEKR_LIGADO || op == AJ_SEEKR_CHAVE || op == AJ_SEEKR_FITA) return 1;
+  if (op == AJ_SEEKR_LIGADO || op == AJ_SEEKR_CHAVE || op == AJ_SEEKR_FITA || op == AJ_SEEKR_TAMANHO) return 1;
 #endif
   // Botao de microfone das buscas: so onde ha o teclado da Samsung por tras
   // (.tpk de release e .wgt; o NuvioTpk40 do Tizen 4/5 nao tem o host dele).
@@ -7952,7 +7963,7 @@ static int inativa(int op) {
       return !ajustes_cw_ligado();
     case AJ_CW_BLUR_PROX: return !ajustes_cw_ligado() || !ajustes_cw_thumb_episodio();
     case AJ_EXPANDIR_ATRASO: return !ajustes_expandir_poster();
-    case AJ_SEEKR_FITA: case AJ_SEEKR_AJUSTE: case AJ_MINI_QUALIDADE: case AJ_MINI_DECODER: return !lig(AJ_SEEKR_LIGADO);
+    case AJ_SEEKR_FITA: case AJ_SEEKR_AJUSTE: case AJ_MINI_QUALIDADE: case AJ_MINI_DECODER: case AJ_SEEKR_TAMANHO: return !lig(AJ_SEEKR_LIGADO);
     case AJ_FONTE_GRUPO_SESSOES: return !lig(AJ_FONTE_GRUPO);
     case AJ_LINK_PRAZO: return !lig(AJ_LINK_REUSAR);
     case AJ_FONTE_ICONES: return valor[AJ_FONTE_TEXTO] != 1;
@@ -8204,7 +8215,7 @@ static const char *ajudaOpcaoBase(int op) {
       return "O logo do addon só é trocado pela Arte localizada do TMDB. Ative TMDB e Arte localizada para escolher.";
     // #238: estas cinco caiam na frase da profundidade, que nao tem nada a ver
     // com elas ("Espera pelos add-ons" mandava ligar o Efeito de profundidade).
-    if (op == AJ_SEEKR_FITA || op == AJ_SEEKR_AJUSTE)
+    if (op == AJ_SEEKR_FITA || op == AJ_SEEKR_AJUSTE || op == AJ_SEEKR_TAMANHO)
       return "Ative Miniaturas na barra de tempo para ajustar as miniaturas.";
     if (op == AJ_AMPLIAR_UI && !ampliarUiVale())
       return "Na resolução Automática ou 4K quem amplia a interface é a TV. A escolha fica guardada e volta a valer em 1080p ou 720p.";
@@ -8704,6 +8715,7 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_SEEKR_LIGADO: case AJ_SEEKR_CHAVE: return seekrAjuda(op);
 #endif
     case AJ_SEEKR_FITA: return "Mostra o quadro anterior e o seguinte ao lado da miniatura, com o tempo de cada um. Deixa claro que há um quadro a cada 10 segundos.";
+    case AJ_SEEKR_TAMANHO: return "Tamanho da miniatura que aparece acima da barra de tempo ao avançar. 100% é o tamanho de sempre; 150% mostra a miniatura Alta sem ampliar.";
     case AJ_SEEKR_AJUSTE: return "Use quando a miniatura mostra sempre a cena de alguns segundos antes ou depois. Acontece quando a sua versão do título é diferente da usada pelo Seekr (outro corte, abertura mais longa). Vale para todos os títulos; volte a 0 ao trocar de filme.";
     case AJ_SEEKR_TESTAR: return seekrAjuda(op);
     case AJ_FANART_CHAVE: return "Sua chave pessoal do fanart.tv, gratuita em fanart.tv/get-an-api-key. Com ela a fonte fanart.tv entra no Background do hero. Fica só nesta TV e aparece mascarada.";

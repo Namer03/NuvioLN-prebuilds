@@ -169,6 +169,10 @@ object NvPlayer {
     @JvmStatic fun contexto(): android.content.Context? = activity?.applicationContext
 
     private var statsTiques = 0
+    private var expRend = -1; private var expDrop = 0   // test counters (relatarStats)
+    @Volatile private var gapUltimoNs = 0L; @Volatile private var gapMaxMs = 0f; @Volatile private var gapPtsMs = 0L
+    @Volatile private var gapSessaoMs = 0f
+    @Volatile private var medirGap = false   // debug.nuvio.thumbexp set: the [thumbexp] frame logs (read when a session opens)
     private var bufferAlvoMs = androidx.media3.exoplayer.DefaultLoadControl.DEFAULT_MAX_BUFFER_MS
     private var bufferMinMs = 0
     private var bufferBytes = 0
@@ -1613,7 +1617,21 @@ object NvPlayer {
             p.addListener(ouv)
             p.addAnalyticsListener(ana)
             val medTaxa = medidorTaxa
-            p.setVideoFrameMetadataListener { ptsUs, _, _, _ ->
+            // TEST (debug.nuvio.thumbexp): the largest gap between consecutive frames handed to the display, from each
+            // frame's scheduled release time (MediaCodec releaseOutputBuffer). A dropped frame widens the gap.
+            medirGap = try { val v = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
+                .invoke(null, "debug.nuvio.thumbexp") as String; v.isNotEmpty() && v != "0" } catch (_: Exception) { false }
+            gapUltimoNs = 0L; gapMaxMs = 0f; gapSessaoMs = 0f
+            p.setVideoFrameMetadataListener { ptsUs, releaseNs, _, _ ->
+                if (medirGap && releaseNs > 0) {
+                    val ant = gapUltimoNs
+                    if (ant > 0) {
+                        val g = (releaseNs - ant) / 1_000_000f
+                        if (g > gapMaxMs) { gapMaxMs = g; gapPtsMs = ptsUs / 1000 }
+                        if (g > gapSessaoMs) gapSessaoMs = g
+                    }
+                    gapUltimoNs = releaseNs
+                }
                 if (medTaxa != null && !medTaxa.cheio) medTaxa.quadro(ptsUs)
                 val audit = seekAudit.get()
                 if (audit != null && audit.session == minha) {
@@ -1881,6 +1899,14 @@ object NvPlayer {
             c.ensureUpdated()
             quadros = (c.renderedOutputBufferCount + c.droppedBufferCount).toLong()
             perdidos = quadrosPerdidos
+            // TEST (debug.nuvio.thumbexp, 28/11/2026): live per-second counters, so one dropped frame lines up with
+            // the thumbnail step that caused it (onDroppedVideoFrames only reports every 50).
+            val dr = c.renderedOutputBufferCount - expRend; val dd = c.droppedBufferCount - expDrop
+            if (medirGap && expRend >= 0 && (dd > 0 || p.isPlaying))
+                Log.i(TAG, "[thumbexp] 1s rendered +$dr dropped +$dd (total ${c.droppedBufferCount}, max consecutive ${c.maxConsecutiveDroppedBufferCount}) playing=${p.isPlaying} " +
+                    "maxGap=${"%.1f".format(gapMaxMs)}ms at pts ${gapPtsMs / 1000.0}s sessionMaxGap=${"%.1f".format(gapSessaoMs)}ms")
+            gapMaxMs = 0f
+            expRend = c.renderedOutputBufferCount; expDrop = c.droppedBufferCount
         }
         try {
             nativeStats(if (e.usado) e.bytes.get() else -1L, buf,
@@ -2616,6 +2642,8 @@ object NvPlayer {
 
         override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
             if (atual(minha)) quadrosPerdidos += droppedFrames
+            // Timed, so a drop lines up with a thumbnail step in the log (test switch debug.nuvio.thumbexp, 28/11/2026).
+            if (medirGap && atual(minha)) Log.i("NvPlayer", "[thumbexp] dropped $droppedFrames video frame(s) over ${elapsedMs} ms (total $quadrosPerdidos)")
         }
 
         // Audible gaps: logged with their time so on-device thumbnail work can be lined up against them.

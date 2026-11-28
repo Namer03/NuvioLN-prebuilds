@@ -17,6 +17,11 @@ import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.pow
 
+// Direct-mode keyframe bytes per multi-range batch (Fonte.loteIdeal).
+private const val LOTE_BYTES = 12 shl 20
+// Zero-filled keyframes per source version ("host/path|size" -> cue indices), for this app run.
+private val ZERADAS = ConcurrentHashMap<String, MutableSet<Int>>()
+
 // SEEK-BAR THUMBNAILS MADE ON THIS DEVICE (src/miniatura_android.c is the C side).
 //
 // One keyframe at a time: seek the container index to the nearest keyframe, hand
@@ -128,7 +133,10 @@ object MiniaturaMotor {
         // keyframes were fetched: 2.8 keyframes per request, measured 23/10)
         // up to 32 (06/11/2026 copy-first): a 720p copy's ~80 KB keyframes filled only 1.3 MB per 16, so ~0.6 s round
         // trips set the pace (~12/s); 4K keyframes (~700 KB) stay at ~11 per request by the byte budget
-        fun loteIdeal(): Int = if (direto && nalTam > 0 && media > 0) ((8 shl 20) / media).coerceIn(4, 32)
+        // 12 MB (28/11/2026): 4K keyframes (~715 KB) went ~11 to a batch and every batch costs two round trips (find the
+        // blocks, then fetch them): 176 requests and 32 s of header waits for 728 thumbnails. ~17 a batch, still inside
+        // the direct window (limite 16 MB, lanes cap 3/4 of it).
+        fun loteIdeal(): Int = if (direto && nalTam > 0 && media > 0) (LOTE_BYTES / media).coerceIn(4, 32)
             else if (direto) ((4 shl 20) / janela).coerceIn(2, 5) else ((4 shl 20) / janela).coerceIn(4, 32)
 
         // METADATA IS NEVER EVICTED: the header read when the file opens and the Cues (the keyframe index, usually at
@@ -242,11 +250,12 @@ object MiniaturaMotor {
         private var mp4Index: ThumbnailMp4Index? = null
         private var prefetchUnsupportedLogged = false
 
+        @Volatile var lerObtidos = 0      // [readdiag] bytes a failed ler() had before readAt gave up
         private fun ler(p: Long, n: Int): ByteArray? {
             if (p < 0 || p >= tamanho) return null
             val b = ByteArray(minOf(n.toLong(), tamanho - p).toInt())
             var f = 0
-            while (f < b.size) { val r = readAt(p + f, b, f, b.size - f); if (r <= 0) return null; f += r }
+            while (f < b.size) { val r = readAt(p + f, b, f, b.size - f); if (r <= 0) { lerObtidos = f; return null }; f += r }
             return b
         }
         private fun vint(b: ByteArray, i: Int, id: Boolean, limit: Int=b.size): Pair<Long, Int>? {   // (value, length)
@@ -645,7 +654,7 @@ object MiniaturaMotor {
             // feedback the scheduler stays at its four-frame bootstrap batch forever.
             val average = ks.sumOf { index.sizes[it].toLong() } / ks.size.coerceAtLeast(1)
             if (average > 0) media = if (media == 0) average.toInt() else ((media * 7L + average) / 8).toInt()
-            Log.i(TAG, "[batch-plan] container=mp4 requestedFrames=${ks.size} averageKeyframeBytes=$average nextBatchFrames=${loteIdeal()} payloadBudgetBytes=${8 shl 20}")
+            Log.i(TAG, "[batch-plan] container=mp4 requestedFrames=${ks.size} averageKeyframeBytes=$average nextBatchFrames=${loteIdeal()} payloadBudgetBytes=$LOTE_BYTES")
             for (k in ks) {
                 iniBloco[k] = c[k * 3 + 1]
                 fimBloco[k] = c[k * 3 + 1] + index.sizes[k]
@@ -1172,9 +1181,19 @@ object MiniaturaMotor {
             if(k>=0 && nalTam>0) converterDoDisco(k,out,baseOnly)?.let {return it}
             return synchronized(this) { blocoChave0(tMs, out, baseOnly) }
         }
+        @Volatile var motivoBloco = ""   // [readdiag] why the last blocoChave returned null
+        @Volatile var ultimaZerada = false   // the last keyframe asked for is a zero-filled one (falhaRede 3)
+        // Zero-filled keyframes of THIS source version (path + size): skipped without a request, also after a reopen.
+        private val chaveVersao: String get() = try { URL(alvo).let { "${it.host}${it.path}|$tamanho" } } catch (_: Exception) { "?|$tamanho" }
+        private fun marcarZerada(kk: Int) { ZERADAS.getOrPut(chaveVersao) { ConcurrentHashMap.newKeySet() }.add(kk) }
+        fun zerada(tMs: Long): Boolean {
+            if (cues == null) return false
+            return ZERADAS[chaveVersao]?.contains(cueParaTempo(tMs, false)) == true
+        }
         private fun blocoChave0(tMs: Long, out: ByteBuffer, baseOnly: Boolean): Pair<Long, Int>? {
-            val c = cues ?: return null
-            if (nalTam <= 0) return null
+            motivoBloco = ""
+            val c = cues ?: run { motivoBloco = "no keyframe index"; return null }
+            if (nalTam <= 0) { motivoBloco = "no NAL length size"; return null }
             val kk = cueParaTempo(tMs, false)
             if (fimBloco[kk] == null) esperarEmVoo(c[kk * 3 + 1])
             // Still unknown (nothing fetched it): fetch the cluster up to the keyframe's window and locate the block
@@ -1184,14 +1203,67 @@ object MiniaturaMotor {
                 val d = try { pedir(ini, minOf(tamanho - 1, ini + c[kk * 3 + 2] + janela - 1)) } catch (e: IOException) { null }
                 if (d != null) { guardar(ini, d); localizarNoTrecho(kk, ini, d) }
             }
-            val a = iniBloco[kk] ?: return null; val fim = fimBloco[kk] ?: return null
-            if (fim - a > out.capacity()) return null
+            val a = iniBloco[kk] ?: run { motivoBloco = "cue#$kk block start not located"; return null }
+            val fim = fimBloco[kk] ?: run { motivoBloco = "cue#$kk block end not located (start $a)"; return null }
+            if (fim - a > out.capacity()) { motivoBloco = "cue#$kk block $a-$fim is ${fim - a} B, over the ${out.capacity()} B buffer"; return null }
             converterDoDisco(kk,out,baseOnly)?.let {return it}
-            val b = ler(a, (fim - a).toInt()) ?: return null
+            val b = ler(a, (fim - a).toInt()) ?: run {
+                motivoBloco = "cue#$kk read of $a-${fim - 1} (expected ${fim - a} B) stopped after $lerObtidos B${if (erroRede) " (network error)" else ""}"
+                return null
+            }
             return if (mp4Index != null) {
                 out.clear()
-                if (!writePacket(b, out, 0, b.size, baseOnly)) null else c[kk * 3] / 1000 to out.position()
-            } else converterBloco(b, c[kk * 3] / 1000, out, baseOnly).also { conferirMapa(kk, it != null) }
+                if (!writePacket(b, out, 0, b.size, baseOnly)) {
+                    // Every byte came through validated transport (206, Content-Range from the asked start, the whole
+                    // length: pedirUm0 / the multipart parser). All zero = the source itself is empty here (Dune 28/11:
+                    // 88 keyframes in 3 bands, the same offsets every run): skip it for this source, never a backoff.
+                    if (b.all { it == 0.toByte() }) {
+                        marcarZerada(kk)
+                        motivoBloco = "cue#$kk ${b.size} B at $a: ZERO-FILLED (every byte 0): source damage"
+                    } else motivoBloco = "cue#$kk ${b.size} B at $a: sample did not parse as length-prefixed NAL units (nalTam $nalTam, baseOnly $baseOnly) | ${nalDiag(b, nalTam)}"
+                    null
+                }
+                else c[kk * 3] / 1000 to out.position()
+            } else converterBloco(b, c[kk * 3] / 1000, out, baseOnly).also {
+                conferirMapa(kk, it != null)
+                if (it == null) {
+                    if (b.all { x -> x == 0.toByte() }) { marcarZerada(kk); motivoBloco = "cue#$kk ${b.size} B at $a: ZERO-FILLED (every byte 0): source damage" }
+                    else motivoBloco = "cue#$kk ${b.size} B at $a: Matroska block did not parse"
+                }
+            }
+        }
+        // RETRY ONE KEYFRAME (28/11/2026, Dune: two keyframes near 1:02 read short and stopped the title). Its exact
+        // bytes from the index, fetched fresh as one range, at most twice (0.5 s, then 1.5 s apart), checked for the
+        // expected length and parsed. null = leave this preview missing (the caller tries later keyframes).
+        fun blocoFresco(tMs: Long, out: ByteBuffer, baseOnly: Boolean): Pair<Long, Int>? = synchronized(this) {
+            val c = cues ?: return null
+            if (nalTam <= 0 || recusado) return null
+            val kk = cueParaTempo(tMs, false)
+            val a = iniBloco[kk]; val fim = fimBloco[kk]
+            if (a == null || fim == null || fim <= a || fim - a > out.capacity()) {
+                Log.w(TAG, "[readdiag] retry of cue#$kk impossible: block ${a ?: "?"}-${fim ?: "?"} unknown or too big")
+                return null
+            }
+            val atrasos = longArrayOf(500, 1500)
+            for (i in atrasos.indices) {
+                ThumbnailPipelineTimeline.enter(ThumbnailTimeline.State.PACING).use { Thread.sleep(atrasos[i]) }
+                val d = try { pedir(a, fim - 1) } catch (e: IOException) {
+                    Log.w(TAG, "[readdiag] retry ${i + 1}/${atrasos.size} of cue#$kk ($a-${fim - 1}, ${fim - a} B): ${e.message}"); null
+                } ?: continue
+                if (d.size.toLong() != fim - a) { Log.w(TAG, "[readdiag] retry ${i + 1} of cue#$kk: ${d.size} B for ${fim - a} expected"); continue }
+                out.clear()
+                val r = if (mp4Index != null) { if (writePacket(d, out, 0, d.size, baseOnly)) c[kk * 3] / 1000 to out.position() else null }
+                    else converterBloco(d, c[kk * 3] / 1000, out, baseOnly)
+                if (r == null) {
+                    // The full expected bytes arrived and still do not parse: the same bytes will not parse next time.
+                    Log.w(TAG, "[readdiag] retry ${i + 1} of cue#$kk: all ${d.size} B received, sample still does not parse: giving up on it")
+                    return null
+                }
+                guardar(a, d)
+                Log.i(TAG, "[readdiag] retry ${i + 1} of cue#$kk at ${c[kk * 3] / 1_000_000} s recovered (${d.size} B)")
+                return r
+            }
+            return null
         }
         private fun converterBloco(b: ByteArray, ptsUs: Long, out: ByteBuffer, baseOnly: Boolean, length: Int=b.size): Pair<Long, Int>? {
             val (id, l0) = vint(b, 0, true,length) ?: return null
@@ -1239,6 +1311,21 @@ object MiniaturaMotor {
             val result=ThumbnailNal.writeBaseLayer(b,nalTam,out,start,end) ?: return false
             if(basePacketLogs++<3) Log.i(TAG,"[hevc-base-layer] path=length-prefix inputBytes=${result.inputBytes} outputBytes=${result.outputBytes} removedBytes=${result.removedBytes} removedNals=${result.removedNals} visitedNals=${result.visitedNals} elapsedUs=${(System.nanoTime()-begin)/1000}")
             return true
+        }
+        // [readdiag] the first bytes and the walk of the length prefixes: where a sample stops looking like NAL units.
+        private fun nalDiag(b: ByteArray, lenBytes: Int): String {
+            val hex = b.take(24).joinToString(" ") { "%02x".format(it.toInt() and 255) }
+            val walk = StringBuilder()
+            var p = 0; var i = 0
+            while (p + lenBytes <= b.size && i < 8) {
+                var n = 0L; for (q in 0 until lenBytes) n = (n shl 8) or (b[p + q].toLong() and 255)
+                val t = if (p + lenBytes < b.size) ((b[p + lenBytes].toInt() and 255) shr 1) and 63 else -1
+                walk.append("[@$p len=$n type=$t]")
+                if (n <= 0 || n > b.size - p - lenBytes) { walk.append(" <- bad length"); break }
+                p += lenBytes + n.toInt(); i++
+            }
+            if (p == b.size) walk.append(" ends exactly")
+            return "head $hex | nal walk $walk"
         }
         private val blocosLidos = java.util.concurrent.atomic.AtomicLong()
         val nBlocos: Long get() = blocosLidos.get()
@@ -1408,12 +1495,18 @@ object MiniaturaMotor {
                                 a = it.groupValues[1].toLong(); b = it.groupValues[2].toLong()
                             }
                         }
-                        if (a < 0 || b < a || b >= tamanho || b - a + 1 > (16L shl 20)) break
+                        if (a < 0 || b < a || b >= tamanho || b - a + 1 > (16L shl 20)) {
+                            Log.w(TAG, "[readdiag] multipart part header unusable: Content-Range $a-$b (size $tamanho)")
+                            break
+                        }
                         // a server may merge or reorder ranges (RFC 9110): each part is stored where ITS Content-Range says
                         val d = ByteArray((b - a + 1).toInt())
                         var got = 0
                         while (got < d.size) { val r = ins.read(d, got, d.size - got); if (r < 0) break; got += r }
-                        if (got != d.size) break
+                        if (got != d.size) {
+                            Log.w(TAG, "[readdiag] multipart part SHORT: Content-Range bytes $a-$b (${d.size} B expected), $got B received")
+                            break
+                        }
                         partes += a to d
 
                         total += d.size
@@ -1431,6 +1524,9 @@ object MiniaturaMotor {
                 nLotes++; bytesLotes += total; kfLotes += faixas.size
                 resultado((android.os.SystemClock.elapsedRealtime() - ini - (MediaHttpBudget.threadWaitNanos() - permitBase) / 1_000_000).coerceAtLeast(0), true, total)
                 MediaHttpBudget.close(c)
+                val faltando = faixas.filter { f -> partes.none { it.first <= f[0] && it.first + it.second.size - 1 >= f[1] } }
+                if (faltando.isNotEmpty()) Log.w(TAG, "[readdiag] multipart HTTP $code: ${faltando.size} of ${faixas.size} ranges missing or short " +
+                    "(${partes.size} parts, $total B), first missing ${faltando[0][0]}-${faltando[0][1]}")
                 if (partes.isEmpty()) { multiOk = false; return null }
                 return partes
             } catch (e: IOException) {
@@ -1497,6 +1593,7 @@ object MiniaturaMotor {
             for (tentativa in 0 until 2) {
                 if (tentativa > 0) { ThumbnailPipelineTimeline.enter(ThumbnailTimeline.State.PACING).use { Thread.sleep(2000) }; pausar() }
                 var c: HttpURLConnection? = null
+                var dCode = -1; var dCr: String? = null; var dCl = -1L; var dGot = -1   // [readdiag]
                 val ini = android.os.SystemClock.elapsedRealtime()
             val auditStart = System.nanoTime()
             val permitBase = MediaHttpBudget.threadWaitNanos()
@@ -1504,6 +1601,7 @@ object MiniaturaMotor {
                     auditDispatch(1, b - a + 1)
                     c = ThumbnailHttpRedirects.open(alvo, cab, "bytes=$a-$b", !manter && (perfilBits and 32768) == 0, {}, ::openHttp)
                     val code = c.responseCode
+                    dCode = code; dCr = c.getHeaderField("Content-Range"); dCl = c.contentLengthLong
                 val auditHeaders = System.nanoTime()
                     val cap = if (proprio && (code == 403 || code == 429))
                         ThumbnailSingleLanes.capAfterRefusal(laneGate.active(), android.os.SystemClock.elapsedRealtime() - ultimoOkMs) else null
@@ -1528,6 +1626,7 @@ object MiniaturaMotor {
                     var got = 0
                     val timedBody = ThumbnailReadTiming(c.inputStream)
                     timedBody.use { s -> while (got < n) { val r = s.read(d, got, n - got); if (r < 0) break; got += r } }
+                    dGot = got
                     if (got != n) throw IOException("short read")
                     if (b > a) {   // not the 0-0 size probe
                         val cr = c.getHeaderField("Content-Range") ?: ""
@@ -1559,6 +1658,8 @@ object MiniaturaMotor {
                         resultado(0, false)
                     }
                     ultimo = e
+                    if (b > a) Log.w(TAG, "[readdiag] single read $a-$b (${b - a + 1} B) failed, try ${tentativa + 1}: ${e.javaClass.simpleName} ${e.message} | " +
+                        "HTTP $dCode Content-Range=$dCr Content-Length=$dCl received=$dGot")
                     if (e is HttpDefinitivo) break
                     if (e is java.net.ConnectException) {
                         recusado = true
@@ -1594,6 +1695,7 @@ object MiniaturaMotor {
                 D.incrementAndGet(if (!buscou) D_HITS else if (dentro) D_PARCIAIS else D_FALTAS)
                 feito
             } catch (e: Exception) {
+                Log.w(TAG, "[readdiag] readAt $pos+$len failed: ${e.javaClass.simpleName} ${e.message}")
                 erroRede = true   // the extractor only sees "end of data": tell the C side it was the network
                 -1
             }
@@ -1962,17 +2064,22 @@ object MiniaturaMotor {
         for ((nome, soft) in tentativas) {
             var c: MediaCodec? = null
             try {
+                val tc0 = android.os.SystemClock.elapsedRealtime()
                 c = if (nome == null) MediaCodec.createDecoderByType(s.mime) else MediaCodec.createByCodecName(nome)
+                val tc1 = android.os.SystemClock.elapsedRealtime()
                 val f = MediaFormat(s.fmt)
                 if (s.mime == "video/dolby-vision" && soft) f.setString(MediaFormat.KEY_MIME, "video/hevc")
                 // Not real time: the player's decoder keeps the priority (shared hardware on the Shield), unless that
                 // already left this decoder without frames once.
                 if (s.travadas == 0) f.setInteger(MediaFormat.KEY_PRIORITY, 1)
                 c.configure(f, null, null, 0)
+                val tc2 = android.os.SystemClock.elapsedRealtime()
                 c.start()
+                val tc3 = android.os.SystemClock.elapsedRealtime()
                 s.dec = c; s.soft = soft
                 criados++
                 Log.i(TAG, "decoder ${c.name} (${if (soft) "software" else "hardware"})")
+                Log.i(TAG, "[thumbexp] decoder-setup codec=${c.name} create=${tc1 - tc0}ms configure=${tc2 - tc1}ms start=${tc3 - tc2}ms")
                 return c
             } catch (e: Exception) {
                 try { c?.release() } catch (_: Exception) {}
@@ -2015,7 +2122,7 @@ object MiniaturaMotor {
     @JvmStatic
     fun falhaRede(h: Long): Int {
         val f = sessoes[h]?.fonte ?: return 0
-        return if (f.recusado) 2 else if (f.erroRede) 1 else 0   // 2 = refused/silent: stop the title
+        return if (f.recusado) 2 else if (f.erroRede) 1 else if (f.ultimaZerada) 3 else 0   // 2 = refused/silent: stop the title; 3 = zero-filled source bytes
     }
 
     private fun motivo(s: Sessao, tMs: Long, m: String): ByteArray? {
@@ -2218,7 +2325,11 @@ object MiniaturaMotor {
             ultimaCriacao = android.os.SystemClock.elapsedRealtime()
         }
         // Recheck after the rate-limit wait: playback may have resumed meanwhile.
-        if (!NvPlayer.miniaturaPodeCriar()) {
+        // TEST (debug.nuvio.thumbexp 2/3, 28/11/2026): admit the decoder while the film plays, to measure its cost.
+        val thumbExp = try { Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
+            .invoke(null, "debug.nuvio.thumbexp") as String } catch (_: Exception) { "" }
+        if ((thumbExp == "2" || thumbExp == "3" || thumbExp == "4") && !NvPlayer.miniaturaPodeCriar()) Log.i(TAG, "[thumbexp] $thumbExp admission override: creating while playback runs")
+        else if (!NvPlayer.miniaturaPodeCriar()) {
             Log.i(TAG, "direct: decoder admission denied: playback active")
             return null
         }
@@ -2267,8 +2378,10 @@ object MiniaturaMotor {
         for (nome in nomes) {
             var c: MediaCodec? = null
             try {
-                if (!NvPlayer.miniaturaPodeCriar()) return null
+                if (!NvPlayer.miniaturaPodeCriar() && thumbExp != "2" && thumbExp != "3" && thumbExp != "4") return null
+                val tc0 = android.os.SystemClock.elapsedRealtime()
                 c = MediaCodec.createByCodecName(nome)
+                val tc1 = android.os.SystemClock.elapsedRealtime()
                 if (s.travadas == 0) f.setInteger(MediaFormat.KEY_PRIORITY, 1) else f.removeKey(MediaFormat.KEY_PRIORITY)
                 if ((perfilBits and 131072)!=0 && android.os.Build.VERSION.SDK_INT>=30) {
                     val caps=lista.codecInfos.first { it.name==nome }.getCapabilitiesForType(mime)
@@ -2279,9 +2392,13 @@ object MiniaturaMotor {
                 s.hardwareBaselineAvailable=memory.availMem; s.warmFrames=0
                 hardwareHeadroom(s,"pre-configure")
                 s.memoryAudit?.snapshot("pre-configure-$nome")
+                val tc2a = android.os.SystemClock.elapsedRealtime()
                 c.configure(f, g.surface, null, 0)
+                val tc2 = android.os.SystemClock.elapsedRealtime()
                 s.memoryAudit?.snapshot("post-configure")
                 c.start()
+                val tc3 = android.os.SystemClock.elapsedRealtime()
+                Log.i(TAG, "[thumbexp] gpu-decoder-setup codec=$nome create=${tc1 - tc0}ms configure=${tc2 - tc2a}ms start=${tc3 - tc2}ms playing=${!NvPlayer.miniaturaPodeCriar()}")
                 s.memoryAudit?.snapshot("post-start")
                 hardwareHeadroom(s,"post-start")
                 s.dec = c; s.soft = false
@@ -2336,6 +2453,8 @@ object MiniaturaMotor {
         val t0 = android.os.SystemClock.elapsedRealtime()
         val req0 = s.fonte.lidos
         s.fonte.erroRede = false
+        s.fonte.ultimaZerada = false
+        if (s.fonte.zerada(tMs)) { s.fonte.ultimaZerada = true; return motivo(s, tMs, "zero-filled keyframe of this source (known): skipped") }
         val pedido = ++s.pedido
         var timelineDecode: AutoCloseable? = null
         try {
@@ -2346,26 +2465,48 @@ object MiniaturaMotor {
             val am = s.amostra?.takeIf { it.capacity() >= cap } ?: ByteBuffer.allocateDirect(cap).also { s.amostra = it }
             val ts0 = android.os.SystemClock.elapsedRealtime()
             // the keyframe straight from its block (only its own bytes were fetched); the extractor when that fails
-            val bloco = try { s.fonte.blocoChave(tMs, am, (perfilBits and 131072)!=0 && s.dvProfile==7) } catch (e: Exception) { null }
-            val st: Long
+            val baseOnly = (perfilBits and 131072)!=0 && s.dvProfile==7
+            val bloco = try { s.fonte.blocoChave(tMs, am, baseOnly) } catch (e: Exception) { s.fonte.motivoBloco = "exception ${e.message}"; null }
+            var st: Long
             var n: Int
+            var indexado = bloco != null
             if (bloco != null) {
                 st = bloco.first; n = bloco.second
             } else {
+                if (s.fonte.motivoBloco.isNotEmpty()) Log.w(TAG, "[readdiag] ${tMs / 1000} s: indexed keyframe unusable: ${s.fonte.motivoBloco}")
+                // Confirmed zero: no extractor fallback (it read ~1 MB of the same zeros per keyframe) and no retry.
+                if (s.fonte.motivoBloco.contains("ZERO-FILLED")) { s.fonte.ultimaZerada = true; return motivo(s, tMs, "zero-filled keyframe: skipped") }
                 s.ex.seekTo(tMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 st = s.ex.sampleTime
-                if (st < 0) return motivo(s, tMs, "direct: seek found no sample")
-                if (s.ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC == 0) return motivo(s, tMs, "direct: landed on a non-keyframe")
-                s.fonte.fase = F_AMOSTRA
-                am.clear()
-                n = s.ex.readSampleData(am, 0)
-                if (n <= 0) return motivo(s, tMs, "direct: keyframe read failed")
-                s.fonte.registrarExcesso(s.fonte.fimAtual)   // how far past the keyframe's block the parser read
+                var falha: String? = null
+                n = 0
+                if (st < 0) falha = "direct: seek found no sample"
+                else if (s.ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC == 0) falha = "direct: landed on a non-keyframe"
+                else {
+                    s.fonte.fase = F_AMOSTRA
+                    am.clear()
+                    val esperado = s.ex.sampleSize
+                    n = s.ex.readSampleData(am, 0)
+                    if (n <= 0) {
+                        falha = "direct: keyframe read failed"
+                        Log.w(TAG, "[readdiag] ${tMs / 1000} s: extractor sample at ${st / 1000} ms, expected $esperado B, readSampleData=$n " +
+                            "(buffer ${am.capacity()} B, network error ${s.fonte.erroRede}, read up to ${s.fonte.maxLido})")
+                    } else s.fonte.registrarExcesso(s.fonte.fimAtual)   // how far past the keyframe's block the parser read
+                }
+                if (falha != null) {
+                    // A short or broken read: this keyframe's exact bytes again, fresh, with a bounded backoff. Not when
+                    // the indexed read already had every expected byte and they did not parse: the same bytes come back.
+                    val completo = s.fonte.motivoBloco.contains("did not parse")
+                    val r = if (completo) { Log.w(TAG, "[readdiag] ${tMs / 1000} s: complete bytes did not parse, no retry"); null }
+                        else try { s.fonte.blocoFresco(tMs, am, baseOnly) } catch (e: Exception) { null }
+                    if (r == null) return motivo(s, tMs, falha)
+                    st = r.first; n = r.second; indexado = true
+                }
             }
             am.position(0); am.limit(n)
             // The indexed path already filtered during its bulk-copy conversion.
             // Only the rare extractor fallback still needs Annex B boundary discovery.
-            if (bloco == null) n = baseLayerPacket(s, am) ?: return motivo(s,tMs,"invalid HEVC base-layer packet")
+            if (!indexado) n = baseLayerPacket(s, am) ?: return motivo(s,tMs,"invalid HEVC base-layer packet")
             msSeek += android.os.SystemClock.elapsedRealtime() - ts0
             s.fonte.ajustarJanela(n)
             val dec = s.dec ?: return motivo(s, tMs, "direct: decoder released; explicit admission required")

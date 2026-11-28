@@ -818,6 +818,7 @@ int         ajustes_mdblist_ligado(void);       // mdblist_enabled
 int         ajustes_seekr_ligado(void);
 int         ajustes_seekr_habilitado(void); // opcao local, inclusive sem chave
 int         ajustes_seekr_fita(void);       // anterior/atual/seguinte
+float       ajustes_seekr_escala(void);     // tamanho da miniatura: 0.75-1.5 (1 = 384x216)
 int         ajustes_seekr_ajuste_s(void);   // sincronia, em segundos (-60..60)
 // `fonte` e um ExFonte de extras.h (trakt, imdb, tmdb, tomatoes, audience,
 // metacritic, letterboxd). 0 = esconder a nota dessa fonte na fileira.

@@ -401,4 +401,5 @@
   0, // frameRateMatchLocal: Always (V_QUADROS_TAXA 0)
   0, // miniaturaQualidadeLocal: Automatic (V_MINI_QUALIDADE 0)
   0, // miniaturaDecoderLocal: CPU (V_MINI_DECODER 0)
+  2, // seekrTamanhoLocal: 100% (V_SEEKR_TAMANHO 2)
 

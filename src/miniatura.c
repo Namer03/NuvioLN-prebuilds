@@ -90,7 +90,7 @@
 #define MINUTO_SLOTS 12            // one every 60 s
 #define VIZINHO_SLOTS 60           // seek bar: nearest made tile up to 5 min away
 #define FATIA 0.05                 // +-5% of the runtime around the playhead
-#define SLOTS 12                   // textures: the strip's 3 + the chapter row's 5 and one each side + spares
+#define SLOTS 20                   // textures: the strip's 3 + the chapter row's up to 13 + spares (12 thrashed, 28/11/2026)
 #define CAP_MAX 64                 // chapters taken from the file (seekr_capitulos)
 #define CAP_DENTRO_MS 2000         // a chapter's picture: the first grid slot 2 s or more past its start
 
@@ -728,6 +728,7 @@ void seekr_pedir(const char *imdb, int t, int e, long durMs) {
   // TVs are the ones the slow-TV limit (top of the file) is for.
   if (!url || !*url) return;
 #ifdef NV_ANDROID
+  { int ex = miniatura_exp(); if (ex == 1 || ex == 2 || ex == 9) return; }   // test switch: no thumbnail job
   if (hwTitulo && strcmp(hwUrl, url)) hwSoltar();          // another title: the hardware engine lets go
   if (hwTitulo && miniatura_provedor()->estado() == SEEKR_SEM_PREVIA) {
     // The playing file was not usable there (codec, Dolby Vision profile, open failed): this file's CPU route.
@@ -742,7 +743,7 @@ void seekr_pedir(const char *imdb, int t, int e, long durMs) {
     int a = miniatura_hw_aceita(url);
     if (a < 0) {
       if (strcmp(decidindo, url)) { snprintf(decidindo, sizeof decidindo, "%s", url); decidindoDesde = SDL_GetTicks(); }
-      if (SDL_GetTicks() - decidindoDesde < HW_DECIDIR_MS) return;
+      if (SDL_GetTicks() - decidindoDesde < (miniatura_exp() == 4 ? 45000u : HW_DECIDIR_MS)) return;   // test mode 4 holds the setup ~15 s past the first frame
       a = 0;
     }
     decidindo[0] = 0;

@@ -5413,6 +5413,8 @@
   T("Tamanho com que as Estatísticas ao vivo abrem pela Central de controle. Completo mostra todas as medidas; Compacto, as principais; Mínimo, uma linha fina. Lembrar o último reabre como você deixou. Com o painel aberto, OK troca o tamanho, Esquerda/Direita trocam o lado e Baixo fixa o painel no tamanho escolhido. Vale só nesta TV.", "الحجم الذي تُفتح به الإحصاءات المباشرة من مركز التحكم. الكامل يعرض كل المقاييس؛ والمضغوط، الرئيسية منها؛ والمصغّر، سطرًا رفيعًا. تذكّر الأخير يعيد فتحها كما تركتها. مع فتح اللوحة، OK يغيّر الحجم، ويسار/يمين يبدّلان الجانب وأسفل يثبّت اللوحة بالحجم المختار. ينطبق على هذا التلفاز فقط."),
   T("Tamanho com que as Estatísticas ao vivo abrem pela Central de controle. Completo mostra todas as medidas; Compacto, as principais; Mínimo, uma linha fixa no canto. Lembrar o último reabre como você deixou. Com o painel aberto, OK ou Esquerda/Direita trocam o tamanho. Vale só nesta TV.", "الحجم الذي تُفتح به الإحصاءات المباشرة من مركز التحكم. الكامل يعرض كل المقاييس؛ والمضغوط، الرئيسية منها؛ والمصغّر، سطرًا رفيعًا مثبتًا في الزاوية. تذكّر الأخير يعيد فتحها كما تركتها. مع فتح اللوحة، OK أو يسار/يمين يغيّرون الحجم. ينطبق على هذا التلفاز فقط."),
   T("Tamanho da interface", "حجم الواجهة"),
+  T("Tamanho da miniatura", "حجم المعاينة"),
+  T("Tamanho da miniatura que aparece acima da barra de tempo ao avançar. 100% é o tamanho de sempre; 150% mostra a miniatura Alta sem ampliar.", "حجم المعاينة التي تظهر فوق شريط الوقت أثناء التقديم. 100% هو الحجم المعتاد؛ 150% يعرض الصورة المصغرة «عالية» دون تكبير."),
   T("Tamanho da segunda legenda", "حجم الترجمة الثانية"),
   T("Tamanho da sinopse", "حجم الملخص"),
   T("Tamanho das estatísticas ao vivo", "حجم الإحصاءات المباشرة"),

@@ -6180,11 +6180,12 @@ static void seekrStatus(float bx, float bw, float frac, float yBarra, float a, i
 //     LEFT/RIGHT slide the whole row one place, like the episode row
 //     (anim_mola2, NV_MOLA2_SCROLL); the centre card keeps the frame you were
 //     scrubbing until you leave its chapter, then shows the chapter's own.
-#define CAP_MW 384.0f
-#define CAP_MH 216.0f
-#define CAP_W1 304.0f              // beside the centre: the strip's cards and chapters +-1
-#define CAP_W2 280.0f              // chapters +-2 and beyond
-#define CAP_VAO 14.0f
+// Settings > Preview size scales the cards (owner 28/11/2026); the time line and the lift keep theirs.
+#define CAP_MW (384.0f * ajustes_seekr_escala())
+#define CAP_MH (216.0f * ajustes_seekr_escala())
+#define CAP_W1 (304.0f * ajustes_seekr_escala())   // beside the centre: the strip's cards and chapters +-1
+#define CAP_W2 (280.0f * ajustes_seekr_escala())   // chapters +-2 and beyond
+#define CAP_VAO (14.0f * ajustes_seekr_escala())
 #define CAP_LINHA 52.0f
 #define CAP_SUBIDA 16.0f
 
@@ -6257,7 +6258,10 @@ static void seekrMiniatura(float bx, float bw, float frac, float yBarra, float a
     if (cue[k] < 0.0) continue;
     // In chapter mode the centre is the row's (it holds this same frame).
     if (atual && capAnim > 0.01f) continue;
-    capCartao((GfxRect){ qx, qy, qw, qh }, t[k], a * ca * sa * (atual && t[k] && seekr_quadro_velho() ? 0.7f : 1.0f));
+    // A nearby thumbnail (the exact one not made yet) shows at full brightness, like an exact one: the preview reads
+    // as "there is a picture everywhere" from the first pass on (owner 28/11/2026, after timing Nuvio Arc).  The time
+    // under the card is still the picture's own (cue), so it never claims to be the knob's position.
+    capCartao((GfxRect){ qx, qy, qw, qh }, t[k], a * ca * sa);
     plrui_tempo(rot, sizeof rot, cue[k]);
     { float yc = top + CAP_MH + CAP_LINHA * 0.5f;
       if (atual) {
