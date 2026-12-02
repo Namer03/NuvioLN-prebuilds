@@ -28,6 +28,7 @@
 #include "horafmt.h"
 #include "player.h"
 #include "doador_plat.h"   // NV_DOADOR: the donor notices
+#include "intro_skip_gate.h"
 #include "legfontes.h"
 #include "memlog.h"
 #ifdef NV_HTTP_BUFFER_DIAG
@@ -553,6 +554,58 @@ static double posGravar(void) {
 #endif
   return p;
 }
+// Can it seek yet? The rule lives in src/intro_skip_gate.h so the test calls the same
+// one instead of a copy (tests/intro_skip_gate.sh).
+//
+// The refused-seek state belongs to THIS playback, not to the process, and
+// player_abrir clears both. Without that the stamp came from the previous
+// session: a long earlier session made the age huge at the first frame, so the
+// wait never applied and the protection disappeared silently from the second
+// episode on.
+// Only the Tizen 4/5 build asks: on every other target nv_intro_skip_ready() answers
+// yes without looking, so sampling the seek state there would be work for an
+// answer nobody reads.
+#if defined(NV_TPK) && defined(NV_TPK40)
+static unsigned skipRefusalsSeen;   // video_busca_falhas() value already counted
+static Uint32 skipRefusalAt;        // when that refusal was seen
+static int skipRefusalSeen;         // a refusal happened in this playback
+static int skipLastType;            // segment type of the last auto-skip attempt
+static double skipLastEnd;          // segment end of the last auto-skip attempt
+static int skipAttempts;            // attempts made for (skipLastType, skipLastEnd)
+static int skipPending;             // 1 while the last auto-skip seek is still unconfirmed
+static void observeSkipRefusal(void) {
+  unsigned r = video_busca_falhas();
+  int inFlight = video_busca_em_voo();
+  // The counter is process-wide, the hold is not. `video_busca_falhas()` only grows,
+  // so player_abrir snapshots it instead of zeroing, and the hold only arms when a
+  // refusal happened in this playback.
+  if (r != skipRefusalsSeen) {
+    skipRefusalsSeen = r; skipRefusalAt = SDL_GetTicks(); skipRefusalSeen = 1;
+    // The TV refused the auto-skip seek: clear the pending seek flag and segment
+    // mark so the retry after the 2 s hold can run, capped at INTRO_SKIP_MAX_ATTEMPTS.
+    if (skipPending) {
+      skipPending = 0;
+      creditosAuto.buscaPendente = 0;
+      if (skipLastType && nv_intro_skip_can_retry(skipAttempts) &&
+          intro_auto_ja(skipLastType, skipLastEnd))
+        intro_auto_marcar(skipLastType, 0.0);
+    }
+  } else if (skipPending && !inFlight) {
+    skipPending = 0;
+  }
+}
+#endif
+static int canSkip(void) {
+#if defined(NV_TPK) && defined(NV_TPK40)
+  long refusalAgeMs = -1;
+  observeSkipRefusal();
+  if (skipRefusalSeen) refusalAgeMs = (long)(SDL_GetTicks() - skipRefusalAt);
+  return nv_intro_skip_ready((double)posSeg, video_busca_em_voo(), refusalAgeMs);
+#else
+  return 1;
+#endif
+}
+
 // O fim ZERO do TheIntroDB quer dizer "ate o fim da midia" (intro.c): mirar
 // fim+0.25 ai seria um salto para o COMECO do arquivo — o alvo resolve o nulo.
 static double puloDestino(double fim) { return fim > 0.0 ? fim + .25 : duracaoSeg; }
@@ -2060,6 +2113,15 @@ void player_abrir(int indiceCatalogo, const char *url) {
   // Fileira de capitulos do titulo anterior nao fica aberta no novo (o indice
   // e a rolagem eram de outra lista).
   capFoco = 0; capSel = 0; capRol = 0.0f;
+#if defined(NV_TPK) && defined(NV_TPK40)
+  // The refused-seek wait belongs to this playback: the refusal counter only
+  // grows for the whole process, so without clearing here the stamp would come
+  // from the previous session.
+  // Snapshot, do not zero: the counter is process-wide, so zeroing made the first
+  // frame of every later episode look like a brand new refusal.
+  skipRefusalsSeen = video_busca_falhas(); skipRefusalAt = 0; skipRefusalSeen = 0;
+  skipLastType = 0; skipLastEnd = 0.0; skipAttempts = 0; skipPending = 0;
+#endif
   // Titulo novo: um avanco em curso do anterior mandaria a posicao velha ao
   // pipeline novo assim que o silencio vencesse.
   scrubbing = 0; scrubPassos = 0; scrubTocava = 0; scrubDir = 0; scrubToque = 0; scrubInicio = 0.0;
@@ -6040,6 +6102,11 @@ void player_atualizar(float dt, Uint32 agora) {
         audioext_salto_previsto(puloDestino(tr[i].fim));
       }
   }
+#if defined(NV_TPK) && defined(NV_TPK40)
+  // Observe refused seeks before `!creditosAuto.buscaPendente` short-circuits `canSkip()`,
+  // otherwise a refused auto-skip waits 8 s (CREDITOSAUTO_LIMITE_MS) plus the 2 s hold.
+  if (!ehCanal() && comVideo) observeSkipRefusal();
+#endif
   // PULAR SOZINHO (#329/#331): abertura/resumo/creditos com marcador e ajuste ligado. Uma vez por
   // trecho (voltar de proposito para dentro dele nao pula de novo), so tocando de verdade.
   if (!ehCanal() && comVideo && tocando && video_ativo() && video_pronto() && !partesAtiva() &&
@@ -6047,7 +6114,7 @@ void player_atualizar(float dt, Uint32 agora) {
       !saindo && !erroFonte && !esperandoFonte && !pedFontes && !pedFaixas &&
       !stream_folha_aberta() && !faixas_aberta() && !episodios_aberto() &&
       !episodios_menu_aberto_qualquer() && !pausao_visivel() &&
-      !video_bufferando_ms() && !creditosAuto.buscaPendente) {
+      !video_bufferando_ms() && !creditosAuto.buscaPendente && canSkip()) {
     double fimT = 0.0; int tipoT = 0;
     if (intro_auto_ativo(posSeg, &fimT, &tipoT) &&
         intro_auto_pular(tipoT, fimT, duracaoSeg, ajustes_pular_abertura(), ajustes_pular_resumo(),
@@ -6057,6 +6124,13 @@ void player_atualizar(float dt, Uint32 agora) {
       pularTrecho(tipoT == INTRO_CREDITOS ? fimT : puloDestino(fimT));
       creditosauto_buscar(&creditosAuto, posSeg);
       video_buscar(posSeg);
+#if defined(NV_TPK) && defined(NV_TPK40)
+      if (skipLastType != tipoT || skipLastEnd != fimT) {
+        skipLastType = tipoT; skipLastEnd = fimT; skipAttempts = 0;
+      }
+      skipAttempts++;
+      skipPending = 1;
+#endif
       player_toast(tipoT == INTRO_RESUMO ? i18n("Resumo pulado") :
                    tipoT == INTRO_CREDITOS ? i18n("Créditos pulados") : i18n("Abertura pulada"), 2200);
       printf("[intro] pulo automatico: tipo=%d ate %.0fs\n", tipoT, fimT); fflush(stdout);
