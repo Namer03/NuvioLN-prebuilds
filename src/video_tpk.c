@@ -1777,6 +1777,15 @@ double video_tpk_mf_alvo(int reabrindo, double posMantida, int reconMs, unsigned
   if (buscaIdadeMs < 10000u) { if (de) *de = "the seek asked just before"; return buscaAlvo; }
   return agora;
 }
+/* Reopen target before or after ready: before ready, ignore posReal() (use
+ * 0.0 s) and preserve any pending X-Nuvio-Start resume target. Pure. */
+double video_tpk_mf_alvo_estado(int ready, int reopening, double keptPos, int reconMs,
+                                int startPendMs, unsigned seekAgeMs, double seekTarget,
+                                double nowPos, const char **from) {
+  int pendMs = reconMs >= 0 ? reconMs : (!ready && startPendMs > 0 ? startPendMs : -1);
+  return video_tpk_mf_alvo(reopening, keptPos, pendMs, seekAgeMs, seekTarget,
+                           ready ? nowPos : 0.0, from);
+}
 static void mfBombear(void) {
   int e;
   if (mf.esperando) {
@@ -1800,7 +1809,7 @@ static void mfBombear(void) {
     }
     return;
   }
-  if (pronto && !mf.sondou) mfSondar();
+  if (ativo && !parado && !mf.sondou && !mf.ativo && !cdn.pend && hostUrl[0] && mfPode()) mfSondar();
   if (!mf.sondou) return;
   e = mkvfix_estado();
   // SEEK SEGURADO (video_buscar): a TV nao recebe o seek enquanto a sonda
@@ -1823,7 +1832,7 @@ static void mfBombear(void) {
     if (e == MKVFIX_PRECISA && !mf.ativo && !cv.ativo && ativo && !parado && esperou < 20000u) {
       printf("[mkvfix] seek to %.1f s held %u ms for the check\n", mf.pendAlvo, (unsigned)esperou);
       mfLigar(mf.pendAlvo, "seek asked during the check (the TV can't seek this file as served)");
-    } else if (mkvfix_ocultas() > 0 && !mf.ativo && !mf.reabriuLeg && !cv.ativo && ativo && !parado && pronto) {
+    } else if (mkvfix_ocultas() > 0 && !mf.ativo && !mf.reabriuLeg && !cv.ativo && ativo && !parado) {
       // A reabertura que esconde as legendas vem logo abaixo e usaria a
       // posicao de AGORA (o seek recem-mandado ainda nao chegou: 0 s). Log da
       // TV, 23/10: o Retomar em 459 s voltava ao inicio. Reabre ja no alvo.
@@ -1838,14 +1847,17 @@ static void mfBombear(void) {
       hBuscar((int)(mf.pendAlvo * 1000.0));
     }
   }
-  // Cabecalho sem ASS conhecido antes de abrir: a sonda de depois do pronto
-  // achou legenda a esconder. Reabre cedo, uma vez, no ponto atual.
-  if (mkvfix_ocultas() > 0 && !mf.ativo && !mf.reabriuLeg && !cv.ativo && ativo && !parado && pronto) {
-    double agoraPos = posReal(), alvo;
+  // Early reopen as soon as the probe finds ASS tracks to hide, without waiting
+  // for the direct open to reach ready.
+  if (mkvfix_ocultas() > 0 && !mf.ativo && !mf.reabriuLeg && !cv.ativo && ativo && !parado) {
+    double agoraPos = pronto ? posReal() : 0.0, alvo;
+    int startPendMs = !pronto && reconBuscarMs < 0 && ini.estado == 0 && ini.enviado && ini.ms > 0 ? ini.ms : -1;
     const char *de = NULL;
     mf.reabriuLeg = 1;
-    alvo = video_tpk_mf_alvo(cv.reabrindo, cv.posMantida, reconBuscarMs,
-                             mf.buscaEm ? SDL_GetTicks() - mf.buscaEm : 0xFFFFFFFFu, mf.buscaAlvo, agoraPos, &de);
+    if (startPendMs > 0) ini.estado = 1;
+    alvo = video_tpk_mf_alvo_estado(pronto, cv.reabrindo, cv.posMantida, reconBuscarMs, startPendMs,
+                                    mf.buscaEm ? SDL_GetTicks() - mf.buscaEm : 0xFFFFFFFFu, mf.buscaAlvo,
+                                    agoraPos, &de);
     if (de && fabs(alvo - agoraPos) > 2.0) {
       printf("[mkvfix] reopening at %.1f s (%s, not the current %.1f s)\n", alvo, de, agoraPos);
       fflush(stdout);

@@ -137,6 +137,19 @@ long mkvfix_void_passar(MkvfixVoid *v, const unsigned char *in, long n, unsigned
 // End of the response: the held bytes, unchanged. Returns the bytes written.
 long mkvfix_void_fim(MkvfixVoid *v, unsigned char *out);
 
+// Void mode local Attachments replacement: build an exact-length 9-byte EBML
+// Void header (0xEC + 8-byte VINT size) and split any inclusive byte Range
+// [ini, fim] against the Attachments span [attIni, attFim].
+#define MKVFIX_ATT_VOID_MIN 65536
+#define MKVFIX_ATT_VOID_HDR 9
+typedef struct {
+  int hasPrefix; int64_t preStart, preEnd;
+  int hasVoid;   int64_t voidStart, voidEnd;
+  int hasSuffix; int64_t sufStart, sufEnd;
+} MkvfixAttSlice;
+int  mkvfix_void_att_header(int64_t totalLen, unsigned char out[MKVFIX_ATT_VOID_HDR]);
+void mkvfix_range_split_att(int64_t start, int64_t end, int64_t attStart, int64_t attEnd, MkvfixAttSlice *out);
+
 // Posicao absoluta do Tracks a partir do inicio do arquivo ja lido (pelo
 // SeekHead ou pelos elementos do topo dentro de `n`); -1 se nao achou.
 int64_t mkvfix_tracks_pos(const unsigned char *b, long n, const MkvfixCab *c);

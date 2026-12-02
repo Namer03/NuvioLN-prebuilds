@@ -288,6 +288,97 @@ int main(void) {
         ok(j > 0 && j <= 4000000000000000000LL, "window: absurd values stay in range (no int64 overflow)"); } }
   }
 
+  // Void mode local Attachments replacement: EBML Void header encoding, exact
+  // byte-offset invariance, Void walker resync after local Void, and all Range
+  // overlap shapes.
+  { unsigned char hdr[MKVFIX_ATT_VOID_HDR];
+    ok(mkvfix_void_att_header(0, hdr) == 0, "att void header: 0 rejected");
+    ok(mkvfix_void_att_header(MKVFIX_ATT_VOID_MIN - 1, hdr) == 0, "att void header: below 64 KB rejected");
+    ok(mkvfix_void_att_header(MKVFIX_ATT_VOID_MIN, NULL) == 0, "att void header: NULL buffer rejected");
+    ok(mkvfix_void_att_header(((int64_t)1 << 56) + 8, hdr) == 0, "att void header: 56-bit VINT overflow rejected");
+    { int64_t lens[] = { MKVFIX_ATT_VOID_MIN, 42886000LL, 5000000000LL };
+      for (int i = 0; i < 3; i++) {
+        int r = mkvfix_void_att_header(lens[i], hdr);
+        uint64_t payload = 0;
+        for (int k = 2; k < MKVFIX_ATT_VOID_HDR; k++) payload = (payload << 8) | hdr[k];
+        ok(r == MKVFIX_ATT_VOID_HDR && hdr[0] == 0xEC && hdr[1] == 0x01 &&
+           (int64_t)payload + MKVFIX_ATT_VOID_HDR == lens[i],
+           "att void header: exact 9-byte Void header preserves total length");
+      } }
+    // Verify an MKV stream whose Attachments element was replaced by our Void
+    // header + zeros keeps every following Cluster offset intact and lets the
+    // Void walker void subtitle blocks both from byte 0 and when re-initialized
+    // at attFim + 1 (the suffix resume path).
+    { static unsigned char mkv[70000], out[70000 + MKVFIX_VOID_HB];
+      long k = 0, attPos, clPos, subPos;
+      unsigned char sb1[12] = { 0x81, 0, 0, 0x80 }, sb3[12] = { 0x83, 0, 0, 0x80 };
+      uint64_t fx[1] = { 3 };
+      MkvfixVoid v;
+      mkv[k++] = 0x1A; mkv[k++] = 0x45; mkv[k++] = 0xDF; mkv[k++] = 0xA3; mkv[k++] = 0x80;
+      mkv[k++] = 0x18; mkv[k++] = 0x53; mkv[k++] = 0x80; mkv[k++] = 0x67;
+      mkv[k++] = 0x01; for (int i = 0; i < 7; i++) mkv[k++] = 0xFF;
+      attPos = k;
+      ok(mkvfix_void_att_header(MKVFIX_ATT_VOID_MIN, mkv + k) == MKVFIX_ATT_VOID_HDR,
+         "att void mkv: header built in place");
+      memset(mkv + k + MKVFIX_ATT_VOID_HDR, 0, MKVFIX_ATT_VOID_MIN - MKVFIX_ATT_VOID_HDR);
+      k += MKVFIX_ATT_VOID_MIN;
+      clPos = k;
+      { unsigned char c[128]; long ck = 0; unsigned char ts[1] = { 10 };
+        ck += el(c + ck, 0xE7, ts, 1);
+        ck += el(c + ck, 0xA3, sb1, 12);
+        subPos = ck;
+        ck += el(c + ck, 0xA3, sb3, 12);
+        mkv[k++] = 0x1F; mkv[k++] = 0x43; mkv[k++] = 0xB6; mkv[k++] = 0x75;
+        mkv[k++] = (unsigned char)(0x80 | ck);
+        subPos += k;
+        memcpy(mkv + k, c, (size_t)ck); k += ck; }
+      mkvfix_void_iniciar(&v, fx, 1, 0);
+      long w = mkvfix_void_passar(&v, mkv, k, out);
+      w += mkvfix_void_fim(&v, out + w);
+      ok(w == k && out[attPos] == 0xEC && out[subPos] == 0xEC && v.anulados == 1 && v.perdas == 0,
+         "att void mkv: full stream parses cleanly and voids Cluster 0 subtitle");
+      mkvfix_void_iniciar(&v, fx, 1, clPos);
+      w = mkvfix_void_passar(&v, mkv + clPos, k - clPos, out);
+      w += mkvfix_void_fim(&v, out + w);
+      ok(w == k - clPos && out[subPos - clPos] == 0xEC && v.anulados == 1 && v.sincronias == 1,
+         "att void mkv: suffix walker re-initialized at attFim + 1 resyncs on Cluster 0");
+    }
+    // All 4 Range overlap cases + non-overlapping + disabled + inverted.
+    { MkvfixAttSlice sl;
+      int64_t a0 = 1000, a1 = 70000;
+      mkvfix_range_split_att(0, 90000, -1, -1, &sl);
+      ok(sl.hasPrefix && sl.preStart == 0 && sl.preEnd == 90000 && !sl.hasVoid && !sl.hasSuffix,
+         "att range: disabled -> whole range as prefix");
+      mkvfix_range_split_att(0, 999, a0, a1, &sl);
+      ok(sl.hasPrefix && sl.preStart == 0 && sl.preEnd == 999 && !sl.hasVoid && !sl.hasSuffix,
+         "att range: before Attachments -> prefix only");
+      mkvfix_range_split_att(70001, 90000, a0, a1, &sl);
+      ok(sl.hasPrefix && sl.preStart == 70001 && sl.preEnd == 90000 && !sl.hasVoid && !sl.hasSuffix,
+         "att range: after Attachments -> prefix only");
+      mkvfix_range_split_att(2000, 5000, a0, a1, &sl);
+      ok(!sl.hasPrefix && sl.hasVoid && sl.voidStart == 2000 && sl.voidEnd == 5000 && !sl.hasSuffix,
+         "att range: fully inside -> void only");
+      mkvfix_range_split_att(1000, 70000, a0, a1, &sl);
+      ok(!sl.hasPrefix && sl.hasVoid && sl.voidStart == 1000 && sl.voidEnd == 70000 && !sl.hasSuffix,
+         "att range: exact match -> void only");
+      mkvfix_range_split_att(0, 5000, a0, a1, &sl);
+      ok(sl.hasPrefix && sl.preStart == 0 && sl.preEnd == 999 &&
+         sl.hasVoid && sl.voidStart == 1000 && sl.voidEnd == 5000 && !sl.hasSuffix,
+         "att range: prefix + void");
+      mkvfix_range_split_att(5000, 90000, a0, a1, &sl);
+      ok(!sl.hasPrefix && sl.hasVoid && sl.voidStart == 5000 && sl.voidEnd == 70000 &&
+         sl.hasSuffix && sl.sufStart == 70001 && sl.sufEnd == 90000,
+         "att range: void + suffix");
+      mkvfix_range_split_att(0, 90000, a0, a1, &sl);
+      ok(sl.hasPrefix && sl.preStart == 0 && sl.preEnd == 999 &&
+         sl.hasVoid && sl.voidStart == 1000 && sl.voidEnd == 70000 &&
+         sl.hasSuffix && sl.sufStart == 70001 && sl.sufEnd == 90000,
+         "att range: spanning prefix + void + suffix");
+      mkvfix_range_split_att(5000, 1000, a0, a1, &sl);
+      ok(!sl.hasPrefix && !sl.hasVoid && !sl.hasSuffix,
+         "att range: inverted range -> empty"); }
+  }
+
   printf(falhas ? "mkvfix: %d FAIL(S)\n" : "mkvfix: ok\n", falhas);
   return falhas != 0;
 }

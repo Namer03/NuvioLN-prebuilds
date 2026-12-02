@@ -138,6 +138,9 @@ int video_tpk_queimar_tardio_ok(void);
 int video_tpk_queimar_abrindo(void);
 double video_tpk_mf_alvo(int reabrindo, double posMantida, int reconMs, unsigned buscaIdadeMs, double buscaAlvo,
                          double agora, const char **de);
+double video_tpk_mf_alvo_estado(int ready, int reopening, double keptPos, int reconMs,
+                                int startPendMs, unsigned seekAgeMs, double seekTarget,
+                                double nowPos, const char **from);
 static int itemConta, readicoes;
 int  tbburn_item_na_conta(const char *u) { (void)u; return itemConta; }
 void tbburn_readicionar(const char *u, int s, int a) { (void)u; (void)s; (void)a; readicoes++; }
@@ -363,7 +366,15 @@ int main(void) {
     a = video_tpk_mf_alvo(0, 0, -1, 4000u, 600.0, 0.2, &de);
     ok("local-fix reopen: the seek asked in the last 10 s", fabs(a - 600.0) < 0.01 && de);
     a = video_tpk_mf_alvo(0, 0, -1, 12000u, 600.0, 42.0, &de);
-    ok("local-fix reopen: otherwise the TV's clock", fabs(a - 42.0) < 0.01 && !de); }
+    ok("local-fix reopen: otherwise the TV's clock", fabs(a - 42.0) < 0.01 && !de);
+    a = video_tpk_mf_alvo_estado(0, 0, 0, -1, -1, 0xFFFFFFFFu, 0, 123.4, &de);
+    ok("local-fix reopen before ready: ignores stale clock and uses 0.0 s", fabs(a) < 0.01 && !de);
+    a = video_tpk_mf_alvo_estado(0, 0, 0, -1, 600000, 0xFFFFFFFFu, 0, 123.4, &de);
+    ok("local-fix reopen before ready: preserves pending resume start target", fabs(a - 600.0) < 0.01 && de && strstr(de, "pending seek"));
+    a = video_tpk_mf_alvo_estado(0, 0, 0, 450000, 600000, 0xFFFFFFFFu, 0, 123.4, &de);
+    ok("local-fix reopen before ready: pending reconnect seek wins over start target", fabs(a - 450.0) < 0.01 && de && strstr(de, "pending seek"));
+    a = video_tpk_mf_alvo_estado(1, 0, 0, -1, 600000, 0xFFFFFFFFu, 0, 42.0, &de);
+    ok("local-fix reopen after ready: uses TV clock instead of old start target", fabs(a - 42.0) < 0.01 && !de); }
 
   printf("tpk-tbqueima: %s\n", falhas ? "FALHOU" : "ok");
   return falhas ? 1 : 0;

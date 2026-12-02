@@ -10,8 +10,9 @@
 #define ID_SEEK     0x4DBBu
 #define ID_SEEKID   0x53ABu
 #define ID_SEEKPOS  0x53ACu
-#define ID_VOID     0xECu
-#define ID_CUES     0x1C53BB6Bu
+#define ID_VOID        0xECu
+#define ID_CUES        0x1C53BB6Bu
+#define ID_ATTACHMENTS 0x1941A469u
 
 // ---- EBML ------------------------------------------------------------------
 static int largura(unsigned char b) { int w = 1; unsigned char m = 0x80; while (w <= 8 && !(b & m)) { m >>= 1; w++; } return w; }
@@ -454,6 +455,40 @@ long mkvfix_void_fim(MkvfixVoid *v, unsigned char *out) {
   return o;
 }
 
+int mkvfix_void_att_header(int64_t totalLen, unsigned char out[MKVFIX_ATT_VOID_HDR]) {
+  uint64_t payload;
+  if (!out || totalLen < MKVFIX_ATT_VOID_MIN) return 0;
+  payload = (uint64_t)(totalLen - MKVFIX_ATT_VOID_HDR);
+  if (payload >= (((uint64_t)1 << 56) - 1)) return 0;
+  out[0] = ID_VOID;
+  gravarTam(out + 1, payload, 8);
+  return MKVFIX_ATT_VOID_HDR;
+}
+
+void mkvfix_range_split_att(int64_t start, int64_t end, int64_t attStart, int64_t attEnd, MkvfixAttSlice *out) {
+  memset(out, 0, sizeof *out);
+  if (start > end) return;
+  if (attStart < 0 || attEnd < attStart || end < attStart || start > attEnd) {
+    out->hasPrefix = 1;
+    out->preStart = start;
+    out->preEnd = end;
+    return;
+  }
+  if (start < attStart) {
+    out->hasPrefix = 1;
+    out->preStart = start;
+    out->preEnd = attStart - 1;
+  }
+  out->hasVoid = 1;
+  out->voidStart = start > attStart ? start : attStart;
+  out->voidEnd = end < attEnd ? end : attEnd;
+  if (end > attEnd) {
+    out->hasSuffix = 1;
+    out->sufStart = attEnd + 1;
+    out->sufEnd = end;
+  }
+}
+
 // O ponto no indice (mkvfix.h). Duas passadas pelos CuePoint: conta por faixa
 // (a do video tem quase todos), depois o maior CueTime <= alvo dela.
 #define ID_CUEPOINT  0xBBu
@@ -669,6 +704,9 @@ typedef struct {
   uint64_t numOculta[MKVFIX_OCULTAS];  // their TrackNumbers (0 = unknown): the relay keeps their blocks (mkvass_relay_antes)
   uint64_t vazia[MKVFIX_OCULTAS];  // Void mode: track numbers whose blocks become Void (mkvfix.h)
   int nVazia;                      // publicado antes do estado final
+  int64_t attStart, attEnd;        // Void mode: Attachments span served locally as Void (-1 = none)
+  unsigned char attHdr[MKVFIX_ATT_VOID_HDR];
+  int attHdrN;
   atomic_int estado;
   atomic_int conteiner;   // MKVFIX_CONT_*: what the start of the file is
   volatile int cancelar;
@@ -866,6 +904,50 @@ static void sondaLegendas(Sess *s, const unsigned char *b, long n, const MkvfixC
   free(q);
 }
 
+// Void mode: if the first SeekHead lists a large Attachments element (>= 64 KB),
+// record its exact byte span and prebuild an equal-length EBML Void header so
+// the local server can synthesize zeros instead of relaying fonts from the CDN.
+static void probeAttachments(Sess *s, const unsigned char *b, long n, const MkvfixCab *c, int64_t total) {
+  int64_t rel, attStart, regEnd, size, totalLen;
+  unsigned char *q = NULL;
+  const unsigned char *hdr;
+  long hm = 0;
+  int st = 0, ui = 0, us = 0, hn;
+  if (c->segIni < 0 || total <= 0) return;
+  rel = mkvfix_entrada(c->id, c->pos, c->n, ID_ATTACHMENTS);
+  if (rel < 0 || rel > INT64_MAX - c->segIni) return;
+  attStart = c->segIni + rel;
+  regEnd = s->regiao >= 0 ? s->regiao + s->regiaoN : 0;
+  if (attStart < regEnd || attStart >= total) return;
+  if (attStart + 12 <= n) {
+    hdr = b + attStart;
+    hm = 12;
+  } else {
+    int64_t end = attStart + 11 < total ? attStart + 11 : total - 1;
+    q = ler(s, attStart, end, &hm, NULL, &st);
+    if (s->cancelar || !q) { free(q); return; }
+    hdr = q;
+  }
+  if (hm >= 5 && lerId(hdr, hm, &ui) == ID_ATTACHMENTS) {
+    size = lerTam(hdr + ui, hm - ui, &us);
+    if (size >= MKVFIX_ATT_VOID_MIN &&
+        attStart + ui + us <= total &&
+        size <= total - (attStart + ui + us)) {
+      totalLen = (int64_t)ui + us + size;
+      hn = mkvfix_void_att_header(totalLen, s->attHdr);
+      if (hn == MKVFIX_ATT_VOID_HDR) {
+        s->attStart = attStart;
+        s->attEnd = attStart + totalLen - 1;
+        s->attHdrN = hn;
+        printf("[mkvfix] Void mode: Attachments (%.1f MB at %lld-%lld) will be served locally as Void\n",
+               totalLen / 1048576.0, (long long)s->attStart, (long long)s->attEnd);
+        fflush(stdout);
+      }
+    }
+  }
+  free(q);
+}
+
 static void *fioSonda(void *u) {
   Sess *s = u;
   MF_NOMEAR("nv-relaysonda");
@@ -953,6 +1035,11 @@ legendas:
   MF_PASSO("probe: subtitle tracks", n, total);
   sondaLegendas(s, b, n, &c, total);
   if (s->cancelar) goto fim;
+  if (s->nVazia > 0 && total > 0) {
+    MF_PASSO("probe: Attachments", n, total);
+    probeAttachments(s, b, n, &c, total);
+    if (s->cancelar) goto fim;
+  }
   s->total = total;
   definirEstado(s, est, msg);
   if (est == MKVFIX_PRECISA) {
@@ -983,7 +1070,7 @@ static void sondar(const char *url, const char *cabecalhos, const char *origem,
   s->origem = origem && *origem && strcmp(origem, url) ? strdup(origem) : NULL;
   snprintf(s->up, sizeof s->up, "%s", url);
   s->usenet = usenet; s->item = item; s->file = file; s->relay = relay;
-  s->total = -1; s->regiao = -1; s->segIni = -1;
+  s->total = -1; s->regiao = -1; s->segIni = -1; s->attStart = -1; s->attEnd = -1;
   atomic_store(&s->estado, MKVFIX_SONDANDO);
   atomic_store(&s->refs, 2);   // a sessao atual + o fio da sonda
   pthread_mutex_lock(&G);
@@ -1290,7 +1377,7 @@ static void mtAlimentar(MfTap *t, const Sess *s, int64_t pos, const unsigned cha
 typedef struct {
   int sock;
   Sess *s;
-  int64_t ini, fim, prox;     // bytes [ini, fim] pedidos; prox = o proximo a mandar
+  int64_t ini, fim, prox, segEnd;   // bytes [ini, fim] requested; prox = next; segEnd = end of current CDN piece
   int cabFeito, head, parcial, falhouEnvio;
   unsigned nr;
   MkvfixVoid vz;              // Void mode (s->nVazia > 0): the walker of this response
@@ -1615,9 +1702,9 @@ static int ralo(void *u, const char *dados, size_t n) {
   MF_VIGIAR();
   if (e->s->cancelar) return 0;
   if (!e->cabFeito && !enviarCab(e)) { e->falhouEnvio = 1; return 0; }
-  while (n && e->prox <= e->fim) {
+  while (n && e->prox <= e->segEnd) {
     size_t k = n > sizeof tmp ? sizeof tmp : n;
-    int64_t sobra = e->fim - e->prox + 1, a, z;
+    int64_t sobra = e->segEnd - e->prox + 1, a, z;
     if ((int64_t)k > sobra) k = (size_t)sobra;
     MF_PASSO("ralo: copying the chunk", e->prox, (long long)k);
     memcpy(tmp, dados, k);
@@ -1645,7 +1732,7 @@ static int ralo(void *u, const char *dados, size_t n) {
 #endif
     e->prox += (int64_t)k; dados += k; n -= k;
   }
-  if (e->prox > e->fim && e->s->nVazia > 0) {   // the end of the Range: what the walker still holds
+  if (e->prox > e->segEnd && e->s->nVazia > 0) {   // end of this CDN piece: flush held walker bytes
     unsigned char resto[MKVFIX_VOID_HB];
     MkvfixVoid antes = e->vz;
     long w = mkvfix_void_fim(&e->vz, resto);
@@ -1653,8 +1740,8 @@ static int ralo(void *u, const char *dados, size_t n) {
     if (w > 0 && !enviarMedido(e, resto, (size_t)w)) { e->falhouEnvio = 1; return 0; }
   }
   e->fimRalo = agoraUs();
-  MF_PASSO("relay: waiting for the CDN (curl)", e->prox, e->fim);
-  return e->prox <= e->fim;
+  MF_PASSO("relay: waiting for the CDN (curl)", e->prox, e->segEnd);
+  return e->prox <= e->segEnd;
 }
 
 // O link do CDN venceu (403/404/410 antes do primeiro byte): pede um novo a
@@ -1703,6 +1790,58 @@ static void responder(int sock, int cod, const char *msg, int64_t total) {
   if (cod == 416) snprintf(c, sizeof c, "HTTP/1.1 416 %s\r\nContent-Range: bytes */%lld\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", msg, (long long)total);
   else snprintf(c, sizeof c, "HTTP/1.1 %d %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", cod, msg);
   (void)!send(sock, c, strlen(c), MSG_NOSIGNAL);
+}
+
+// Serves [start, end] inside [s->attStart, s->attEnd] from RAM as an EBML Void
+// element without hitting the CDN.
+static int sendLocalVoid(Envio *e, int64_t start, int64_t end) {
+  static const unsigned char zeros[16384];
+  const Sess *s = e->s;
+  if (!e->cabFeito && !enviarCab(e)) { e->falhouEnvio = 1; return 0; }
+  while (start <= end) {
+    int64_t off, rem;
+    size_t k;
+    if (s->cancelar) return 0;
+    off = start - s->attStart;
+    rem = end - start + 1;
+    if (off < s->attHdrN) {
+      k = (size_t)(s->attHdrN - off);
+      if ((int64_t)k > rem) k = (size_t)rem;
+      if (!enviarMedido(e, s->attHdr + off, k)) { e->falhouEnvio = 1; return 0; }
+    } else {
+      k = rem > (int64_t)sizeof zeros ? sizeof zeros : (size_t)rem;
+      if (!enviarMedido(e, zeros, k)) { e->falhouEnvio = 1; return 0; }
+    }
+    start += (int64_t)k;
+    e->prox += (int64_t)k;
+  }
+  return 1;
+}
+
+static int fetchCdn(Envio *e, int64_t segEnd) {
+  Sess *s = e->s;
+  e->segEnd = segEnd;
+  for (int attempt = 0; attempt < 2; attempt++) {
+    char up[8192];
+    int semCab, st = 0, cross = 0, r;
+    int64_t came = 0, total = -1;
+    pthread_mutex_lock(&s->m);
+    snprintf(up, sizeof up, "%s", s->up); semCab = s->upSemCab;
+    pthread_mutex_unlock(&s->m);
+    MF_PASSO("relay: opening the CDN stream (curl)", e->prox, segEnd);
+    r = rede_fluxo64(up, semCab ? "" : s->cab, e->prox, ralo, e, &total, &st,
+                     &s->cancelar, NULL, &cross, MF_PARADO_MS, &came);
+    if (e->prox > segEnd || e->falhouEnvio || s->cancelar) return 1;
+    if (r < 0 && !e->cabFeito && (st == 403 || st == 404 || st == 410) && attempt == 0 && renovar(s)) continue;
+    if (r < 0 || e->prox <= segEnd) {
+      if (!e->cabFeito) responder(e->sock, 502, "Bad Gateway", 0);
+      printf("[mkvfix] #%u bytes %lld-%lld: the CDN stopped after %lld bytes (HTTP %d)\n", e->nr,
+             (long long)e->ini, (long long)e->fim, (long long)(e->prox - e->ini), st);
+      fflush(stdout);
+    }
+    return 0;
+  }
+  return 0;
 }
 
 typedef struct { int sock; } Conexao;
@@ -1754,79 +1893,79 @@ static void *atender(void *u) {
     }
   }
   if (e.ini >= s->total) { responder(sock, 416, "Range Not Satisfiable", s->total); goto sai; }
-  e.prox = e.ini;
+  e.prox = e.ini; e.segEnd = e.fim;
   if (s->nVazia > 0) mkvfix_void_iniciar(&e.vz, s->vazia, s->nVazia, e.ini);
   if (e.head) { enviarCab(&e); goto sai; }
   t0 = agoraMs();
-  if (e.parcial && e.ini > 0 && e.fim - e.ini + 1 <= MF_CACHE_MAX && s->total >= MF_CACHE_MIN_TOTAL) {
-    unsigned char *c;
-    MF_PASSO("relay: short-request cache", e.ini, e.fim);
-    c = cachePegar(s->total, e.ini, e.fim);
-    if (c) {
-      ralo(&e, (const char *)c, (size_t)(e.fim - e.ini + 1));
-      free(c);
-      printf("[mkvfix] #%u Range bytes %lld-%lld: sent %lld in %u ms from memory%s\n", e.nr, (long long)e.ini,
-             (long long)e.fim, (long long)(e.prox - e.ini), (unsigned)(agoraMs() - t0), e.falhouEnvio ? " (player closed)" : "");
-      fflush(stdout);
-      goto sai;
+  { MkvfixAttSlice sl;
+    if (s->nVazia > 0 && s->attStart >= 0)
+      mkvfix_range_split_att(e.ini, e.fim, s->attStart, s->attEnd, &sl);
+    else
+      mkvfix_range_split_att(e.ini, e.fim, -1, -1, &sl);
+    if (!sl.hasVoid && e.parcial && e.ini > 0 && e.fim - e.ini + 1 <= MF_CACHE_MAX && s->total >= MF_CACHE_MIN_TOTAL) {
+      unsigned char *c;
+      MF_PASSO("relay: short-request cache", e.ini, e.fim);
+      c = cachePegar(s->total, e.ini, e.fim);
+      if (c) {
+        ralo(&e, (const char *)c, (size_t)(e.fim - e.ini + 1));
+        free(c);
+        printf("[mkvfix] #%u Range bytes %lld-%lld: sent %lld in %u ms from memory%s\n", e.nr, (long long)e.ini,
+               (long long)e.fim, (long long)(e.prox - e.ini), (unsigned)(agoraMs() - t0), e.falhouEnvio ? " (player closed)" : "");
+        fflush(stdout);
+        goto sai;
+      }
+      e.cap = malloc((size_t)(e.fim - e.ini + 1));
     }
-    e.cap = malloc((size_t)(e.fim - e.ini + 1));
-  }
-  // O seek da reabertura depois da saida do app: o comeco veio adiantado.
-  if (e.parcial && e.ini > 0 && !e.cap) {
-    long n = 0;
-    unsigned char *c;
-    MF_PASSO("relay: reopen prefetch", e.ini, e.fim);
-    c = adiPegar(s->total, e.ini, &n);
-    if (c) {
-      if ((int64_t)n > e.fim - e.ini + 1) n = (long)(e.fim - e.ini + 1);
-      ralo(&e, (const char *)c, (size_t)n);
-      free(c);
-      printf("[mkvfix] #%u Range bytes %lld-: first %.1f MB from the prefetch in %u ms, the rest from the CDN\n",
-             e.nr, (long long)e.ini, n / 1048576.0, (unsigned)(agoraMs() - t0));
-      fflush(stdout);
-      if (e.prox > e.fim || e.falhouEnvio || s->cancelar) goto sai;
+    // O seek da reabertura depois da saida do app: o comeco veio adiantado.
+    if (!sl.hasVoid && e.parcial && e.ini > 0 && !e.cap) {
+      long n = 0;
+      unsigned char *c;
+      MF_PASSO("relay: reopen prefetch", e.ini, e.fim);
+      c = adiPegar(s->total, e.ini, &n);
+      if (c) {
+        if ((int64_t)n > e.fim - e.ini + 1) n = (long)(e.fim - e.ini + 1);
+        ralo(&e, (const char *)c, (size_t)n);
+        free(c);
+        printf("[mkvfix] #%u Range bytes %lld-: first %.1f MB from the prefetch in %u ms, the rest from the CDN\n",
+               e.nr, (long long)e.ini, n / 1048576.0, (unsigned)(agoraMs() - t0));
+        fflush(stdout);
+        if (e.prox > e.fim || e.falhouEnvio || s->cancelar) goto sai;
+      }
     }
-  }
-  for (int tentativa = 0; tentativa < 2; tentativa++) {
-    char up[8192];
-    int semCab, st = 0, cross = 0, r;
-    int64_t veio = 0, total = -1;
-    pthread_mutex_lock(&s->m);
-    snprintf(up, sizeof up, "%s", s->up); semCab = s->upSemCab;
-    pthread_mutex_unlock(&s->m);
-    MF_PASSO("relay: opening the CDN stream (curl)", e.prox, e.fim);
-    r = rede_fluxo64(up, semCab ? "" : s->cab, e.prox, ralo, &e, &total, &st,
-                     &s->cancelar, NULL, &cross, MF_PARADO_MS, &veio);
-    if (e.prox > e.fim || e.falhouEnvio || s->cancelar) break;
-    if (r < 0 && !e.cabFeito && (st == 403 || st == 404 || st == 410) && tentativa == 0 && renovar(s)) continue;
-    if (r < 0 || e.prox <= e.fim) {
-      if (!e.cabFeito) responder(sock, 502, "Bad Gateway", 0);
-      printf("[mkvfix] #%u bytes %lld-%lld: the CDN stopped after %lld bytes (HTTP %d)\n", e.nr,
-             (long long)e.ini, (long long)e.fim, (long long)(e.prox - e.ini), st);
-      fflush(stdout);
+    if (!sl.hasVoid) {
+      fetchCdn(&e, e.fim);
+    } else {
+      if (sl.hasPrefix) fetchCdn(&e, sl.preEnd);
+      if (!e.falhouEnvio && !s->cancelar && e.prox == sl.voidStart) {
+        MF_PASSO("relay: local Attachments Void", sl.voidStart, sl.voidEnd);
+        sendLocalVoid(&e, sl.voidStart, sl.voidEnd);
+      }
+      if (sl.hasSuffix && !e.falhouEnvio && !s->cancelar && e.prox == sl.sufStart) {
+        mkvfix_void_iniciar(&e.vz, s->vazia, s->nVazia, sl.sufStart);
+        e.fimRalo = 0;
+        fetchCdn(&e, sl.sufEnd);
+      }
     }
-    break;
-  }
-  MF_PASSO("relay: finishing the request", e.prox, e.fim);
-  if (e.cap) {
-    if (e.prox > e.fim && !e.falhouEnvio && !s->cancelar) cacheGuardar(s->total, e.ini, e.fim, e.cap);
-    else free(e.cap);
-    e.cap = NULL;
-  }
-  { int64_t len = e.prox - e.ini;
-    int tocou = s->regiaoN > 0 && e.ini < s->regiao + s->regiaoN && e.prox > s->regiao;
-    for (int i = 0; i < s->nOculta; i++) if (s->oculta[i] >= e.ini && s->oculta[i] < e.prox) tocou = 2;
-    if (e.vzAnul > 0 || (s->nVazia > 0 && e.vz.sincronias == 0 && e.ini > 0 && e.prox - e.ini > 4 * 1024 * 1024))
-      printf("[mkvfix] #%u Void: %ld subtitle block(s) voided in bytes %lld-%lld (resync %ld, lost %ld, undecided %ld)\n",
-             e.nr, e.vzAnul, (long long)e.ini, (long long)e.prox - 1, e.vz.sincronias, e.vz.perdas, e.vz.indecisos);
-    // Uma linha por pedido curto (cabecalho, Cues) e por pedido que tocou a
-    // regiao; os longos (o video andando) so no fim, se pararem sem fim.
-    if (tocou || (e.fim - e.ini) < 4 * 1024 * 1024 || e.nr <= 3)
-      printf("[mkvfix] #%u %s bytes %lld-%lld: sent %lld in %u ms%s\n", e.nr, e.parcial ? "Range" : "whole",
-             (long long)e.ini, (long long)e.fim, (long long)len, (unsigned)(agoraMs() - t0),
-             tocou == 2 ? " (subtitle tracks hidden)" : tocou ? " (SeekHead rewritten)" : e.falhouEnvio ? " (player closed)" : "");
-    fflush(stdout); }
+    MF_PASSO("relay: finishing the request", e.prox, e.fim);
+    if (e.cap) {
+      if (e.prox > e.fim && !e.falhouEnvio && !s->cancelar) cacheGuardar(s->total, e.ini, e.fim, e.cap);
+      else free(e.cap);
+      e.cap = NULL;
+    }
+    { int64_t len = e.prox - e.ini;
+      int tocou = s->regiaoN > 0 && e.ini < s->regiao + s->regiaoN && e.prox > s->regiao;
+      for (int i = 0; i < s->nOculta; i++) if (s->oculta[i] >= e.ini && s->oculta[i] < e.prox) tocou = 2;
+      if (e.vzAnul > 0 || (s->nVazia > 0 && e.vz.sincronias == 0 && e.ini > 0 && e.prox - e.ini > 4 * 1024 * 1024))
+        printf("[mkvfix] #%u Void: %ld subtitle block(s) voided in bytes %lld-%lld (resync %ld, lost %ld, undecided %ld)\n",
+               e.nr, e.vzAnul, (long long)e.ini, (long long)e.prox - 1, e.vz.sincronias, e.vz.perdas, e.vz.indecisos);
+      // Uma linha por pedido curto (cabecalho, Cues) e por pedido que tocou a
+      // regiao; os longos (o video andando) so no fim, se pararem sem fim.
+      if (tocou || sl.hasVoid || (e.fim - e.ini) < 4 * 1024 * 1024 || e.nr <= 3)
+        printf("[mkvfix] #%u %s bytes %lld-%lld: sent %lld in %u ms%s%s\n", e.nr, e.parcial ? "Range" : "whole",
+               (long long)e.ini, (long long)e.fim, (long long)len, (unsigned)(agoraMs() - t0),
+               sl.hasVoid ? " (Attachments served locally as Void)" : "",
+               tocou == 2 ? " (subtitle tracks hidden)" : tocou ? " (SeekHead rewritten)" : e.falhouEnvio ? " (player closed)" : "");
+      fflush(stdout); } }
 sai:
   MF_PASSO("relay: closing", e.prox, 0);
 #ifdef NV_TPK
