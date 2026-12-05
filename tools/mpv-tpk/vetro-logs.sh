@@ -57,7 +57,7 @@ done
 titulo "dlog (last $LINHAS matching lines)"
 if command -v dlogutil >/dev/null 2>&1; then
   dlogutil -d -v threadtime 2>/dev/null \
-    | grep -iE "resourced|AMD|launchpad|esplus|espp|NUVIO|mpv|$PKG|ecore_wl|wayland|imf|isf|lowmem|oom|player|tbm|dotnet|crash" \
+    | grep -iE "resourced|AMD|launchpad|esplus|espp|NUVIO|mpv|$PKG|ecore_wl|wayland|imf|isf|lowmem|oom|player|tbm|dotnet|crash|resource|rsc|rm_|kill|signal|not respond|watchdog" \
     | tail -n "$LINHAS"
 else
   echo "dlogutil not found"
@@ -82,7 +82,14 @@ if [ -d "$DADOS" ]; then
     [ -f "$f" ] || continue
     case "$f" in *token*|*auth*|*senha*|*password*|*cookie*|*conta*|*account*) echo "--- $f (skipped: may hold sign-in data)"; continue ;; esac
     echo "--- $f ($(wc -c < "$f") bytes, last 400 lines)"
-    tail -n 400 "$f"
+    case "$f" in
+      *nuvio*.log)
+        echo "--- mpv / player / window lines from the whole file"
+        grep -nE "mpv|esplus|\[janela\]|\[etapa\]|\[aspecto\]|queda|crash|signal|hwdec|vd_|ao_|END_FILE|error|fail" "$f" | tail -n 3000
+        echo "--- last 600 lines"
+        tail -n 600 "$f" ;;
+      *) tail -n 400 "$f" ;;
+    esac
   done
 else
   echo "no $DADOS"
