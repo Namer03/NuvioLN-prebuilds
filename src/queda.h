@@ -95,4 +95,8 @@ void queda_fio_iniciar(void);
 void queda_fio_fim(void);
 void queda_passo(const char *passo, long long a, long long b);
 void queda_vigiar_fio(void);
+/* Fast watch (.tpk mpv engine): a thread that puts our SIGSEGV handler back on
+ * top every 2 ms for the rest of the process (CoreCLR keeps replacing it and
+ * lets native faults in other threads die unrecorded). Idempotent. */
+void queda_vigia_rapida(void);
 #endif

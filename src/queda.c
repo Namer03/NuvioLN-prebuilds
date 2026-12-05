@@ -18,6 +18,7 @@ void queda_fio_iniciar(void) {}
 void queda_fio_fim(void) {}
 void queda_passo(const char *passo, long long a, long long b) { (void)passo; (void)a; (void)b; }
 void queda_vigiar_fio(void) {}
+void queda_vigia_rapida(void) {}
 #else
 #include <signal.h>
 #include <unistd.h>
@@ -687,6 +688,49 @@ void queda_vigiar_fio(void) {
   memset(&atual, 0, sizeof atual);
   if (sigaction(SIGSEGV, NULL, &atual) == 0 && !((atual.sa_flags & SA_SIGINFO) && atual.sa_sigaction == qdTratarE))
     queda_conferir("relay thread");
+}
+
+/* FAST WATCH (.tpk mpv engine, 2026-12-06). The S95C's mpv crashes died in
+ * mpv's own threads ("core", "vo") with "previous session crashed with no
+ * fault recorded": CoreCLR re-installs its SIGSEGV handler far more often than
+ * queda_vigiar's once-per-frame check (thousands of "replaced" per log
+ * interval), and on a native fault CoreCLR resets to SIG_DFL and lets the
+ * process die. This thread puts ours back on top every 2 ms, so a fault almost
+ * always reaches qdTratarE first; it still chains to CoreCLR afterwards (same
+ * as queda_conferir), so managed null checks behave as before. Started once;
+ * runs for the life of the process. */
+static void *qdVigiaRapida(void *u) {
+  struct sigaction atual;
+  unsigned voltas = 0, rearmes = 0;
+  (void)u;
+  for (;;) {
+    memset(&atual, 0, sizeof atual);
+    if (sigaction(SIGSEGV, NULL, &atual) == 0 && !((atual.sa_flags & SA_SIGINFO) && atual.sa_sigaction == qdTratarE)) {
+      queda_conferir("fast watch");
+      rearmes++;
+    } else if ((voltas % 250) == 0) {
+      queda_conferir("fast watch");   // the other signals, about every 0.5 s
+    }
+    if (++voltas % 15000 == 0 && rearmes) {   // ~30 s
+      printf("[queda] fast watch: re-armed %u time(s) in the last ~30 s\n", rearmes);
+      fflush(stdout);
+      rearmes = 0;
+    }
+    usleep(2000);
+  }
+  return NULL;
+}
+void queda_vigia_rapida(void) {
+  static int ligada;
+  pthread_t t;
+  if (!qdEncadeado || __atomic_exchange_n(&ligada, 1, __ATOMIC_ACQ_REL)) return;
+  if (pthread_create(&t, NULL, qdVigiaRapida, NULL) == 0) {
+    pthread_detach(t);
+    printf("[queda] fast watch on: our crash reporter is put back on top every 2 ms\n");
+  } else {
+    printf("[queda] fast watch: thread failed\n");
+  }
+  fflush(stdout);
 }
 
 void queda_armar_registro(const char *arquivo, unsigned sessaoMs) {

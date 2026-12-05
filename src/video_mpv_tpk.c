@@ -60,6 +60,7 @@ int  tpk_principal_rodar(void (*fn)(void *), void *arg, int timeoutMs);
 int  tpk_gles_versao(void);
 void tpk_vida_evento(const char *fmt, ...);   // tpk_vida.c: unbuffered, survives a crash
 void queda_vigiar(void);                      // queda.c: our SIGSEGV handler back on top
+void queda_vigia_rapida(void);                // queda.c: ...every 2 ms, from its own thread
 // Breadcrumbs for the first mpv frames (S95C: SIGSEGV right after the first
 // render): the last one in data/tpk-vida.txt names the step that crashed.
 static int migalhas = 4;
@@ -633,6 +634,9 @@ static int criar(void) {
   const char *arte = getenv("NUVIO_TPK_ARTE");
   if (mpv) return 1;
   if (!carregar()) return 0;
+  // S95C: the mpv crashes were in mpv's threads ("core", "vo") with no record:
+  // CoreCLR's handler was on top. From here on ours is put back every 2 ms.
+  queda_vigia_rapida();
   tpk_janela_tamanho(&telaW, &telaH);
   bindNoPrincipal();
   etapa("begin mpv-create");

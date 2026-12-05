@@ -115,6 +115,7 @@ const char *logrede_url(void) { return ""; }
 #else
 
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
@@ -446,6 +447,51 @@ static void atender(int c) {
       { "/vida.txt", "tpk-vida.txt" }, { "/vida-anterior.txt", "tpk-vida-anterior.txt" },
       { "/etapas.txt", "tpk-etapas.txt" }, { "/etapas-anterior.txt", "tpk-etapas-anterior.txt" } };
     const char *dados = getenv("NUVIO_DADOS");
+    // /crash.txt: the TV's crash folder, if an app may read it (often not:
+    // then it says so), and our own crash records of this run (queda.txt and
+    // queda.txt.ult; the previous run's are printed into the log at start).
+    if (!strncmp(caminho, "/crash.txt", 10) && (!caminho[10] || caminho[10] == '?')) {
+      static const char *const pastas[] = { "/opt/usr/share/crash/info", "/opt/usr/share/crash/dump",
+                                            "/opt/usr/share/crash", NULL };
+      size_t cap = 256 * 1024, n = 0;
+      char *b = malloc(cap);
+      if (!b) { responderTexto(c, 500, "text/plain", NULL, "", 0); return; }
+#define LR_ADD(...) do { if (n < cap) { int k_ = snprintf(b + n, cap - n, __VA_ARGS__); if (k_ > 0) n += (size_t)k_ < cap - n ? (size_t)k_ : cap - n - 1; } } while (0)
+      for (int p = 0; pastas[p]; p++) {
+        DIR *d = opendir(pastas[p]);
+        struct dirent *e;
+        if (!d) { LR_ADD("== %s: cannot open (%s)\n", pastas[p], strerror(errno)); continue; }
+        LR_ADD("== %s\n", pastas[p]);
+        while ((e = readdir(d)) != NULL) {
+          char cam[600];
+          struct stat st;
+          if (e->d_name[0] == '.') continue;
+          snprintf(cam, sizeof cam, "%s/%s", pastas[p], e->d_name);
+          if (stat(cam, &st) == 0) LR_ADD("  %s %lld bytes mtime %lld\n", e->d_name, (long long)st.st_size, (long long)st.st_mtime);
+          else LR_ADD("  %s (stat: %s)\n", e->d_name, strerror(errno));
+          // Nuvio's own text reports: show them (first 24 KB each).
+          if ((strstr(e->d_name, "Nuvio") || strstr(e->d_name, "nuvio")) &&
+              (strstr(e->d_name, ".info") || strstr(e->d_name, ".txt") || strstr(e->d_name, ".log"))) {
+            FILE *f = fopen(cam, "r");
+            if (!f) LR_ADD("    (cannot read: %s)\n", strerror(errno));
+            else { if (n < cap) n += fread(b + n, 1, (cap - n) < 24576 ? cap - n : 24576, f); fclose(f); LR_ADD("\n"); }
+          }
+        }
+        closedir(d);
+      }
+      for (int q = 0; q < 2 && dados && dados[0]; q++) {
+        char cam[700];
+        FILE *f;
+        snprintf(cam, sizeof cam, "%s/%s", dados, q ? "queda.txt.ult" : "queda.txt");
+        f = fopen(cam, "r");
+        LR_ADD("== %s%s\n", cam, f ? "" : " (none)");
+        if (f) { if (n < cap) n += fread(b + n, 1, (cap - n) < 65536 ? cap - n : 65536, f); fclose(f); LR_ADD("\n"); }
+      }
+#undef LR_ADD
+      responderTexto(c, 200, "text/plain; charset=utf-8", NULL, b, n);
+      free(b);
+      return;
+    }
     for (size_t i = 0; i < sizeof rotas / sizeof *rotas; i++) {
       size_t k = strlen(rotas[i][0]);
       if (strncmp(caminho, rotas[i][0], k) || (caminho[k] && caminho[k] != '?')) continue;
