@@ -28,6 +28,7 @@ int  video_mpv_escolher(int pode) { (void)pode; return 0; }
 void video_mpv_desenhar(void) {}
 void video_mpv_host(void *abrir, void *parar, void *pausar, void *buscar, void *volume, void *janela, void *pos, void *escolher, void *aspecto)
 { (void)abrir; (void)parar; (void)pausar; (void)buscar; (void)volume; (void)janela; (void)pos; (void)escolher; (void)aspecto; }
+void video_mpv_resumo(char *b, size_t n) { if (b && n) snprintf(b, n, "mpv=none"); }
 #else
 #include <mpv/client.h>
 #include <mpv/render.h>
@@ -191,6 +192,13 @@ static int prontoEnviado, tocandoEnviado;
 static char urlLog[160];
 
 int video_mpv_ativo(void) { return atomic_load(&ativoSessao); }
+// One-line state for the lifecycle beat (tpk_vida.c), any thread.
+void video_mpv_resumo(char *b, size_t n) {
+  if (!b || !n) return;
+  snprintf(b, n, "mpv=%s session=%d playing=%d paused=%d pos=%ds dur=%ds",
+           mpv ? "up" : "down", atomic_load(&ativoSessao), atomic_load(&tocandoA),
+           atomic_load(&pausadoA), atomic_load(&posMs) / 1000, atomic_load(&durMsA) / 1000);
+}
 int video_mpv_legenda_quer(void) { return atomic_load(&ativoSessao) && atomic_load(&temLegenda); }
 
 // Decided by video_tpk.c at every session open: 1 = this session uses mpv.
@@ -302,7 +310,7 @@ static void *eventos(void *arg) {
   for (;;) {
     mpv_event *e = M.wait_event(mpv, 0.04);
     long long agora = agoraNs();
-    if (e->event_id == MPV_EVENT_SHUTDOWN) break;
+    if (e->event_id == MPV_EVENT_SHUTDOWN) { etapa("note mpv-shutdown event (mpv core is closing)"); break; }
     switch (e->event_id) {
       case MPV_EVENT_NONE: break;
       case MPV_EVENT_LOG_MESSAGE: {
@@ -574,6 +582,21 @@ static int criar(void) {
   opcao("msg-level", "all=v");
   opcao("network-timeout", "30");
   opcao("cache", "yes");
+  // HTTPS trust (S95C 2026-12-05: every stream failed "certificate is not
+  // correctly signed by the trusted CA": the fork gives FFmpeg's mbedTLS a CA
+  // file only on Android). First the Mozilla bundle tools/tpk.sh packs as
+  // res/mpv-ca.pem (known to parse: one bad cert in a file fails the whole
+  // load in mbedTLS), then the TV's own stores. Verification stays on.
+  {
+    static char ca[600];
+    const char *tv[] = { "/opt/share/cert-svc/ca-certificate.crt", "/etc/ssl/certs/ca-certificates.crt",
+                         "/etc/ssl/ca-bundle.pem", "/etc/pki/tls/certs/ca-bundle.crt", NULL };
+    ca[0] = 0;
+    if (arte) { snprintf(ca, sizeof ca, "%s/../mpv-ca.pem", arte); if (access(ca, R_OK) != 0) ca[0] = 0; }
+    for (int i = 0; !ca[0] && tv[i]; i++) if (access(tv[i], R_OK) == 0) snprintf(ca, sizeof ca, "%s", tv[i]);
+    if (ca[0]) { opcao("tls-ca-file", ca); opcao("tls-verify", "yes"); }
+    etapa("%s mpv-tls ca-file %s", ca[0] ? "ok" : "fail", ca[0] ? ca : "(none found: https will fail)");
+  }
   if (M.request_log_messages) M.request_log_messages(mpv, "v");
   { int r = M.initialize(mpv);
     etapa("%s mpv-initialize -> %d (tid %lu, wid %p, window %dx%d)", r >= 0 ? "ok" : "fail", r, fio(),

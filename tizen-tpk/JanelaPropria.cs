@@ -370,6 +370,8 @@ namespace NuvioTpk
             }
             catch (Exception e) { Console.Error.WriteLine("Startup trace unavailable: " + e.Message); }
             AppDomain.CurrentDomain.UnhandledException += (s, e) => Etapa("note unhandled " + e.ExceptionObject);
+            // Lifecycle trace (src/tpk_vida.c): .NET's own shutdown is a step too.
+            AppDomain.CurrentDomain.ProcessExit += (s, e) => Etapa("note process-exit (.NET runtime shutting down)");
             try { NetLog.Registrar(); } catch (Exception e) { Etapa("note netlog " + e.GetType().Name); }
             Etapa("note entry host=" + Host + " process=" + RuntimeInformation.ProcessArchitecture + " os=" + RuntimeInformation.OSArchitecture);
             try

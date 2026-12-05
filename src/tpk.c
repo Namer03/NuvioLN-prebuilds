@@ -51,6 +51,9 @@ void tpk_janela_tamanho(int *w, int *h);
 // o envio automatico sobe quando o login funcionar.
 static char etapasArq[600], etapasAnt[600];
 // The own-window host (tpk_janela.c) writes steps before nv_tpk_iniciar.
+// Lifecycle trace (tpk_vida.c): every step also goes there, with the time.
+void tpk_vida_iniciar(const char *dados);
+void tpk_vida_evento(const char *fmt, ...);
 void tpk_etapas_definir(const char *dados) {
   if (etapasArq[0] || !dados) return;
   snprintf(etapasArq, sizeof etapasArq, "%s/tpk-etapas.txt", dados);
@@ -67,6 +70,7 @@ void nv_tpk40_etapa(const char *linha) {
   if (fd >= 0) { (void)!write(fd, buf, (size_t)n); close(fd); }
   printf("[etapa] %s", buf);
   fflush(stdout);
+  tpk_vida_evento("step %s", buf);
 }
 // O rastro do arranque ANTERIOR (renomeado pelo host) entra no nuvio.log desta
 // execucao, para subir com o envio automatico. Chamado do fio do app depois
@@ -227,6 +231,7 @@ int nv_tpk_iniciar(const char *arte, const char *dados, int w, int h) {
     snprintf(ant, sizeof ant, "%s/nuvio-anterior.log", dados);
     setenv("NUVIO_LOG_ANTERIOR", ant, 1); }
   setenv("NUVIO_DADOS", dados, 1);
+  if (tpk_janela_propria()) tpk_vida_iniciar(dados);   // data/tpk-vida.txt (lifecycle trace)
   tpkdesp_iniciar(dados);   // saida pela TV != queda (tpkdesp.h)
   // LINK DO CDN (cdnlink.h): o player da TV recebe o endereco final no CDN; a
   // verificacao das fontes guarda o que ja resolveu.
@@ -263,6 +268,7 @@ int nv_tpk_iniciar(const char *arte, const char *dados, int w, int h) {
 __attribute__((visibility("default")))
 void nv_tpk_log(const char *linha) {
   printf("[host] %s\n", linha ? linha : "");
+  if (linha && strstr(linha, "[etapa]")) tpk_vida_evento("host %s", linha);
   tpkdesp_linha(linha);
   video_tpk_log_host(linha);
   fflush(stdout);
@@ -686,6 +692,7 @@ int tpk_gl_atributo(SDL_GLattr a, int *v) {
 
 __attribute__((visibility("default")))
 void nv_tpk_ciclo(int memoria) {
+  tpk_vida_evento("cycle %s", memoria ? "low-memory (release caches)" : "background (pause)");
   // Rendering may already be suspended: wake the app thread without needing GL.
   pthread_mutex_lock(&trava);
   cicloPendente = memoria ? 2 : 1;

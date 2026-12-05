@@ -421,6 +421,19 @@ for p in $PACOTES; do
     fi
   fi
   cp -R "$ARTE" "$H/res/art"
+  # mpv's FFmpeg (mbedTLS) has no trust store of its own on the TV: every https
+  # stream failed "certificate is not correctly signed by the trusted CA" (S95C,
+  # 2026-12-05). The build machine's Mozilla bundle goes in as res/mpv-ca.pem;
+  # src/video_mpv_tpk.c passes it as tls-ca-file (the TV's own store is the fallback).
+  if [ -n "$NV_MPV_DIR" ] && grep -qw "$p" <<<"$MPV_PACOTES"; then
+    CA=""
+    for c in /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem /etc/pki/tls/certs/ca-bundle.crt; do
+      [ -s "$c" ] && { CA=$c; break; }
+    done
+    [ -n "$CA" ] || { echo "no CA bundle on this machine for res/mpv-ca.pem (install ca-certificates)" >&2; exit 1; }
+    cp "$CA" "$H/res/mpv-ca.pem"
+    echo "  $p: res/mpv-ca.pem from $CA ($(grep -c 'BEGIN CERTIFICATE' "$CA") certificates)"
+  fi
   # Versao EMPACOTADA para a auto-atualizacao (tizen-tpk/Carga.cs): o host so
   # aplica uma libnuvio.so encenada em data/ se ela for mais nova que isto.
   printf '%s' "$VER" > "$H/res/versao.txt"
@@ -493,7 +506,8 @@ for T in "$SAIDA"/*.tpk; do
   if [ -n "$NV_MPV_DIR" ]; then
     case "$T" in
       *-NuvioTpk60.tpk|*-NuvioTpk.tpk|*-NuvioTpk-texto.tpk)
-        grep -qE " lib/libmpv.so$" <<<"$L" || { echo "$T sem lib/libmpv.so (motor mpv configurado)" >&2; exit 1; } ;;
+        grep -qE " lib/libmpv.so$" <<<"$L" || { echo "$T sem lib/libmpv.so (motor mpv configurado)" >&2; exit 1; }
+        grep -qE " res/mpv-ca.pem$" <<<"$L" || { echo "$T sem res/mpv-ca.pem (https do mpv)" >&2; exit 1; } ;;
       *) ! grep -qE " lib/libmpv.so$" <<<"$L" || { echo "$T leva a libmpv.so (so NuvioTpk60/NuvioTpk)" >&2; exit 1; } ;;
     esac
   fi
