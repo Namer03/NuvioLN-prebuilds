@@ -70,14 +70,14 @@ static const Item TELA[] = {
 #if defined(NV_MP4_BD_TEST) && defined(NV_WEBOS) && defined(NV_DV7_CONVERSION)
       OPC(AJ_MP4_BD_TEST),
 #endif
+#if defined(NV_DV_FIXED_AUDIO_TEST) && defined(NV_WEBOS)
+      OPC(AJ_DV_AUDIO_FIXO),
+#endif
+#endif
 #ifdef NV_TPK
       // mpv engine test + own window (hidden unless libmpv.so / the own window are there)
       OPC(AJ_MPV_MOTOR), OPC(AJ_MPV_AUDIO), OPC(AJ_MPV_CACHE), OPC(AJ_MPV_HDR10), OPC(AJ_MPV_BIND),
       OPC(AJ_JANELA_MODO),
-#endif
-#if defined(NV_DV_FIXED_AUDIO_TEST) && defined(NV_WEBOS)
-      OPC(AJ_DV_AUDIO_FIXO),
-#endif
 #endif
 #if defined(NV_DOADOR) || (!defined(NV_ANDROID) && !defined(__EMSCRIPTEN__))
       // Audio from another source (owner, 07/11): one row, its options in its
