@@ -437,6 +437,38 @@ static void atender(int c) {
     free(txt);
     return;
   }
+#ifdef NV_TPK
+  // .tpk traces in data/ (mpv test packages): the lifecycle trace (tpk_vida.c)
+  // and the startup steps, this run and the previous one. vetro has no shell,
+  // so after a crash these are read here, as the log is. Fixed names only.
+  {
+    static const char *const rotas[][2] = {
+      { "/vida.txt", "tpk-vida.txt" }, { "/vida-anterior.txt", "tpk-vida-anterior.txt" },
+      { "/etapas.txt", "tpk-etapas.txt" }, { "/etapas-anterior.txt", "tpk-etapas-anterior.txt" } };
+    const char *dados = getenv("NUVIO_DADOS");
+    for (size_t i = 0; i < sizeof rotas / sizeof *rotas; i++) {
+      size_t k = strlen(rotas[i][0]);
+      if (strncmp(caminho, rotas[i][0], k) || (caminho[k] && caminho[k] != '?')) continue;
+      char arq[700];
+      long fim = 0;
+      int novo = 0;
+      size_t n = 0;
+      char *txt = NULL;
+      if (dados && dados[0]) {
+        snprintf(arq, sizeof arq, "%s/%s", dados, rotas[i][1]);
+        txt = lerTrecho(arq, -1, LR_BAIXAR, 0, &fim, &novo, &n);
+      }
+      if (!txt) {
+        static const char sem[] = "[logrede] that file is not on this TV (yet)\n";
+        responderTexto(c, 200, "text/plain; charset=utf-8", NULL, sem, sizeof sem - 1);
+        return;
+      }
+      responderTexto(c, 200, "text/plain; charset=utf-8", NULL, txt, n);
+      free(txt);
+      return;
+    }
+  }
+#endif
   responderTexto(c, 404, "text/plain", NULL, "", 0);
 }
 

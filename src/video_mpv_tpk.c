@@ -29,6 +29,7 @@ void video_mpv_desenhar(void) {}
 void video_mpv_host(void *abrir, void *parar, void *pausar, void *buscar, void *volume, void *janela, void *pos, void *escolher, void *aspecto)
 { (void)abrir; (void)parar; (void)pausar; (void)buscar; (void)volume; (void)janela; (void)pos; (void)escolher; (void)aspecto; }
 void video_mpv_resumo(char *b, size_t n) { if (b && n) snprintf(b, n, "mpv=none"); }
+void video_mpv_migalha(const char *onde) { (void)onde; }
 #else
 #include <mpv/client.h>
 #include <mpv/render.h>
@@ -57,6 +58,14 @@ void *tpk_janela_ptr(void);
 void tpk_janela_tamanho(int *w, int *h);
 int  tpk_principal_rodar(void (*fn)(void *), void *arg, int timeoutMs);
 int  tpk_gles_versao(void);
+void tpk_vida_evento(const char *fmt, ...);   // tpk_vida.c: unbuffered, survives a crash
+void queda_vigiar(void);                      // queda.c: our SIGSEGV handler back on top
+// Breadcrumbs for the first mpv frames (S95C: SIGSEGV right after the first
+// render): the last one in data/tpk-vida.txt names the step that crashed.
+static int migalhas = 4;
+#define MIGALHA(...) do { if (migalhas > 0) tpk_vida_evento(__VA_ARGS__); } while (0)
+// tpk.c, around the straighten pass and the swap of a frame that had an mpv draw.
+void video_mpv_migalha(const char *onde) { if (migalhas > 0 && migalhas < 4) MIGALHA("crumb frame: %s", onde); }
 void gfx_estado_externo(void);
 
 enum { EV_PRONTO = 1, EV_TOCANDO = 2, EV_PAUSADO = 3, EV_FIM = 4, EV_ERRO = 5,
@@ -450,7 +459,66 @@ static void salvar(EstadoGl *s) {
   glGetIntegerv(GL_BLEND_SRC_RGB, &s->bsrc); glGetIntegerv(GL_BLEND_DST_RGB, &s->bdst);
   glGetIntegerv(GL_BLEND_SRC_ALPHA, &s->bsrcA); glGetIntegerv(GL_BLEND_DST_ALPHA, &s->bdstA);
 }
+// Everything else mpv's GLES3 renderer may leave behind (S95C 2026-12-05: a
+// SIGSEGV right after the first mpv render, on the app thread). A pixel-store
+// row length or a bound PIXEL_UNPACK buffer makes Nuvio's next glTexImage /
+// glTexSubImage read past its own data; a bound VAO or sampler, or a vertex
+// input left enabled, changes Nuvio's draws. Back to GL defaults, the state
+// gfx.c assumes. GLES3 entry points are resolved at run time (GLES2 headers).
+#define NV_GL_PIXEL_PACK_BUFFER   0x88EB
+#define NV_GL_PIXEL_UNPACK_BUFFER 0x88EC
+#define NV_GL_UNPACK_ROW_LENGTH   0x0CF2
+#define NV_GL_UNPACK_SKIP_ROWS    0x0CF3
+#define NV_GL_UNPACK_SKIP_PIXELS  0x0CF4
+#define NV_GL_UNPACK_IMAGE_HEIGHT 0x806E
+#define NV_GL_UNPACK_SKIP_IMAGES  0x806D
+#define NV_GL_PACK_ROW_LENGTH     0x0D02
+#define NV_GL_PACK_SKIP_ROWS      0x0D03
+#define NV_GL_PACK_SKIP_PIXELS    0x0D04
+#define NV_GL_UNIFORM_BUFFER      0x8A11
+static void glLimpo(void) {
+  static int pronto;
+  static void (*bindVao)(GLuint);
+  static void (*bindSampler)(GLuint, GLuint);
+  static GLint maxAttr = 8;
+  int gles3 = tpk_gles_versao() >= 3;
+  if (!pronto) {
+    pronto = 1;
+    if (gles3) {
+      *(void **)&bindVao = procGl(NULL, "glBindVertexArray");
+      *(void **)&bindSampler = procGl(NULL, "glBindSampler");
+    }
+    glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &maxAttr);
+    if (maxAttr > 16) maxAttr = 16;
+    printf("[mpv] GL reset after render: gles%d vao=%s sampler=%s attribs=%d\n", gles3 ? 3 : 2,
+           bindVao ? "yes" : "no", bindSampler ? "yes" : "no", (int)maxAttr);
+    fflush(stdout);
+  }
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  glPixelStorei(GL_PACK_ALIGNMENT, 4);
+  if (gles3) {
+    glPixelStorei(NV_GL_UNPACK_ROW_LENGTH, 0); glPixelStorei(NV_GL_UNPACK_SKIP_ROWS, 0);
+    glPixelStorei(NV_GL_UNPACK_SKIP_PIXELS, 0); glPixelStorei(NV_GL_UNPACK_IMAGE_HEIGHT, 0);
+    glPixelStorei(NV_GL_UNPACK_SKIP_IMAGES, 0);
+    glPixelStorei(NV_GL_PACK_ROW_LENGTH, 0); glPixelStorei(NV_GL_PACK_SKIP_ROWS, 0);
+    glPixelStorei(NV_GL_PACK_SKIP_PIXELS, 0);
+    glBindBuffer(NV_GL_PIXEL_UNPACK_BUFFER, 0);
+    glBindBuffer(NV_GL_PIXEL_PACK_BUFFER, 0);
+    glBindBuffer(NV_GL_UNIFORM_BUFFER, 0);
+    if (bindVao) bindVao(0);
+    if (bindSampler) for (GLuint u = 0; u < 8; u++) bindSampler(u, 0);
+  }
+  for (GLint i = 0; i < maxAttr; i++) glDisableVertexAttribArray((GLuint)i);
+  for (GLuint u = 7; u >= 3; u--) { glActiveTexture(GL_TEXTURE0 + u); glBindTexture(GL_TEXTURE_2D, 0); }
+  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+  glDepthMask(GL_TRUE);
+  glDisable(GL_STENCIL_TEST);
+  glDisable(GL_POLYGON_OFFSET_FILL);
+  glFrontFace(GL_CCW);
+  while (glGetError() != GL_NO_ERROR) {}   // leave no stale error for gfx.c
+}
 static void restaurar(const EstadoGl *s) {
+  glLimpo();
   glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)s->fb);
   glViewport(s->vp[0], s->vp[1], s->vp[2], s->vp[3]);
   if (s->blend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
@@ -490,6 +558,8 @@ void video_mpv_desenhar(void) {
   EstadoGl s;
   GLint vp[4];
   if (!rc || !atomic_load(&ativoSessao)) return;
+  queda_vigiar();
+  MIGALHA("crumb mpv-draw %d: enter", 5 - migalhas);
   glGetIntegerv(GL_VIEWPORT, vp);
   salvar(&s);
   if (fboW != vp[2] || fboH != vp[3] || !fbo) {
@@ -516,9 +586,12 @@ void video_mpv_desenhar(void) {
       { MPV_RENDER_PARAM_FLIP_Y, &naoFlip },
       { MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &bloq },
       { 0, NULL } };
+    MIGALHA("crumb mpv-draw: render begin");
     int r = M.render_context_render(rc, ps);
+    MIGALHA("crumb mpv-draw: render returned %d", r);
     if (r < 0 && logado++ < 5) printf("[mpv] render failed: %d\n", r);
     restaurar(&s);
+    MIGALHA("crumb mpv-draw: GL restored");
     salvar(&s);
     if (++quadros == 1) etapa("ok mpv-first-render %dx%d", fboW, fboH);
   }
@@ -535,8 +608,11 @@ void video_mpv_desenhar(void) {
   glBindBuffer(GL_ARRAY_BUFFER, vbo);
   glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, (const void *)0);
   glEnableVertexAttribArray(0);
+  MIGALHA("crumb mpv-draw: quad draw");
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   restaurar(&s);
+  MIGALHA("crumb mpv-draw: done");
+  if (migalhas > 0) migalhas--;
 }
 
 // ---------------------------------------------------------------- create

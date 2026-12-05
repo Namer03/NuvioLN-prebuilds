@@ -54,6 +54,7 @@ static char etapasArq[600], etapasAnt[600];
 // Lifecycle trace (tpk_vida.c): every step also goes there, with the time.
 void tpk_vida_iniciar(const char *dados);
 void tpk_vida_evento(const char *fmt, ...);
+void video_mpv_migalha(const char *onde);   // video_mpv_tpk.c: breadcrumbs of the first mpv frames
 void tpk_etapas_definir(const char *dados) {
   if (etapasArq[0] || !dados) return;
   snprintf(etapasArq, sizeof etapasArq, "%s/tpk-etapas.txt", dados);
@@ -600,11 +601,13 @@ static void endireitar(void) {
 }
 
 static void propriaTrocar(void) {
-  if (endireitarQuer) endireitar();
+  if (endireitarQuer) { video_mpv_migalha("straighten begin"); endireitar(); video_mpv_migalha("straighten done"); }
+  video_mpv_migalha("swap begin");
   if (!eglSwapBuffers(dpy, sup)) {
     static int avisou;
     if (avisou++ < 5) { printf("[tpk] eglSwapBuffers failed 0x%x\n", eglGetError()); fflush(stdout); }
   }
+  video_mpv_migalha("swap done");
   if (++propQuadros == 1) { nv_tpk40_etapa("ok first-frame"); nv_tpk40_etapa("begin steady-frames"); }
   else if (propQuadros == 30) nv_tpk40_etapa("ok steady-frames");
   else if (propQuadros % 3600 == 0) { printf("[tpk] own window frames=%u\n", propQuadros); fflush(stdout); }
