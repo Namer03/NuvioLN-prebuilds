@@ -76,13 +76,14 @@ void audioesc_soltar(void) {
 }
 
 void audioesc_lembrar_faixa(const char *idioma, const char *codec, const char *rotulo, int canais,
-                            int numero) {
+                              int numero, int comentario) {
   memset(&lembrada, 0, sizeof lembrada);
   snprintf(lembrada.idioma, sizeof lembrada.idioma, "%s", idioma ? idioma : "");
   snprintf(lembrada.codec, sizeof lembrada.codec, "%s", codec ? codec : "");
   snprintf(lembrada.rotulo, sizeof lembrada.rotulo, "%s", rotulo ? rotulo : "");
   lembrada.canais = canais;
   lembrada.numero = numero;
+  lembrada.comentario = comentario != 0;
   // Sem numero conhecido nao ha faixa exata: o bingeGroup nao serviria.
   if (numero >= 0) snprintf(lembrada.binge, sizeof lembrada.binge, "%s", bingeAtual());
   temLembrada = 1;
@@ -92,7 +93,7 @@ void audioesc_lembrar_faixa(const char *idioma, const char *codec, const char *r
   if (chaveAtual[0] && memGravar) memGravar(chaveAtual, &lembrada);
 }
 void audioesc_lembrar(const char *idioma, const char *codec, const char *rotulo, int canais) {
-  audioesc_lembrar_faixa(idioma, codec, rotulo, canais, -1);
+  audioesc_lembrar_faixa(idioma, codec, rotulo, canais, -1, 0);
 }
 int audioesc_tem_lembrada(void) { return temLembrada; }
 const AudioLembrada *audioesc_lembrada(void) { return temLembrada ? &lembrada : NULL; }
@@ -106,6 +107,10 @@ static int mesmoCodec(const char *a, const char *b) {
 static int parecenca(const AudioCand *c, const AudioLembrada *m) {
   int p = 0, rot = c->rotulo && m->rotulo[0] && !strcmp(c->rotulo, m->rotulo);
   int cod = mesmoCodec(c->codec, m->codec), ch = c->canais > 0 && c->canais == m->canais;
+  // Um comentario parece com o comentario gravado, e nao com a trilha principal
+  // (os dois sao "en / A_AC3 / 2.0" por fora). Fora a escolha exata da mesma
+  // release, o comentario nunca e a parecenca de uma trilha que nao e.
+  if (c->comentario != (m->comentario != 0)) return rot ? 4 : 0;
   if (m->idioma[0]) {
     if (!c->idioma || !c->idioma[0]) return rot ? 4 : 0;
     if (!ling_casa(c->idioma, m->idioma) || !ling_casa(m->idioma, c->idioma)) return 0;
@@ -114,15 +119,23 @@ static int parecenca(const AudioCand *c, const AudioLembrada *m) {
   return p + (rot ? 4 : 0) + (cod ? 2 : 0) + (ch ? 1 : 0);
 }
 
-// Num idioma: a primeira que nao e DTS/TrueHD; senao a primeira DTS/TrueHD.
+// Num idioma, a melhor faixa: primeiro a que NAO e comentario, depois a que nao
+// e DTS/TrueHD, depois a primeira. Dois criterios e nao um: um comentario em
+// AC-3/FLAC (o normal) ganhava sempre da trilha principal em DTS, porque a
+// regra antiga so perguntava "e DTS?" -- foi assim que Shrek e Fight Club
+// (logs/NuvioTV002) ficaram a uma troca de faixa do comentario.
+//
+// O comentario nao some da lista: quando o idioma so tem ele, ele e a resposta.
+// Devolve -1 so quando nenhuma faixa tocavel tem esse idioma.
 static int noIdioma(const AudioCand *c, int n, const char *pref) {
-  int i, dts = -1;
+  int i, melhor = -1, melhorNota = -1;
   for (i = 0; i < n; i++) {
+    int nota;
     if (!c[i].pode || !c[i].idioma || !c[i].idioma[0] || !ling_casa(c[i].idioma, pref)) continue;
-    if (!c[i].dts) return i;
-    if (dts < 0) dts = i;
+    nota = (c[i].comentario ? 0 : 2) + (c[i].dts ? 0 : 1);
+    if (nota > melhorNota) { melhorNota = nota; melhor = i; }
   }
-  return dts;
+  return melhor;
 }
 
 // A MESMA RELEASE: o bingeGroup e a declaracao do addon de que estes episodios

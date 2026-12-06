@@ -47,6 +47,7 @@ pub struct MkvFaixa {
     codec: [c_char; 24],
     forcado: c_int,
     sdh: c_int,
+    comentario: c_int,
     canais: c_int,
     dv_perfil: c_int,
     dv_nivel: c_int,
@@ -120,6 +121,7 @@ impl MkvFaixa {
             codec: [0; 24],
             forcado: 0,
             sdh: 0,
+            comentario: 0,
             canais: 0,
             dv_perfil: 0,
             dv_nivel: 0,
@@ -304,6 +306,7 @@ const ID_NAME: u32 = 0x536E;
 const ID_CODECID: u32 = 0x86;
 const ID_FLAGFORCED: u32 = 0x55AA;
 const ID_FLAGHEARING: u32 = 0x55AB;
+const ID_FLAGCOMMENT: u32 = 0x55AF;
 const ID_AUDIO: u32 = 0xE1;
 const ID_CHANNELS: u32 = 0x9F;
 const ID_DEFAULTDUR: u32 = 0x23_E383;
@@ -401,6 +404,7 @@ fn ler_entrada(e: &[u8]) -> MkvFaixa {
         }
         ID_FLAGFORCED => f.forcado = c_int::from(ler_uint(v) != 0),
         ID_FLAGHEARING => f.sdh = c_int::from(ler_uint(v) != 0),
+        ID_FLAGCOMMENT => f.comentario = c_int::from(ler_uint(v) != 0),
         ID_DEFAULTDUR => f.quadro_ns = ler_uint(v),
         // Video > Colour > TransferCharacteristics: PQ/HLG = HDR.
         ID_VIDEO => {

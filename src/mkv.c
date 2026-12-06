@@ -170,6 +170,7 @@ static void lerTexto(const unsigned char *p, long n, char *dst, size_t tam) {
 #define ID_CODECID     0x86UL
 #define ID_FLAGFORCED  0x55AAUL      // FlagForced: faixa so de letreiros/falas estrangeiras
 #define ID_FLAGHEARING 0x55ABUL      // FlagHearingImpaired: SDH (#287)
+#define ID_FLAGCOMMENT 0x55AFUL      // FlagCommentary: trilha de comentario (RFC 9559)
 #define ID_AUDIO       0xE1UL        // Audio (mestre dentro da TrackEntry)
 #define ID_CHANNELS    0x9FUL        // Audio > Channels
 #define ID_DEFAULTDUR  0x23E383UL    // TrackEntry > DefaultDuration (ns por quadro)
@@ -273,6 +274,7 @@ static int lerTracks(const unsigned char *p, long n, MkvFaixa *saida, int max) {
             }
           }
           else if (fid == ID_FLAGHEARING) f.sdh = lerUint(v, ftam) != 0;
+          else if (fid == ID_FLAGCOMMENT) f.comentario = lerUint(v, ftam) != 0;
           // Channels mora um nivel abaixo, em Audio. O .tpk nao tem outra
           // fonte para "5.1" (o Tizen.Multimedia.Player so da o idioma, #206).
           else if (fid == ID_AUDIO) {

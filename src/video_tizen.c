@@ -1010,6 +1010,7 @@ static void escolherAudioPreferido(void) {
     c[i].idioma = faixaAudio[i].idioma; c[i].codec = faixaAudio[i].codec; c[i].rotulo = faixaAudio[i].rotulo;
     c[i].canais = faixaAudio[i].canais;
     c[i].dts = audioesc_dts_truehd(faixaAudio[i].codec, faixaAudio[i].rotulo);
+    c[i].comentario = faixaAudio[i].comentario;
     // A Samsung nao toca DTS/TrueHD e o .wgt nao converte: escolher uma deixaria
     // o filme mudo. So a mao (a folha de faixas continua listando).
     c[i].pode = !c[i].dts;

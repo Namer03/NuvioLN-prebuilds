@@ -62,3 +62,32 @@ int audioinfo_texto(const char *codec, int canais, int atmos, char *out, size_t 
                (atmos || audioinfo_codec_atmos(codec)) ? " Atmos" : "");
   return w < 0 || (size_t)w >= n ? (int)strlen(out) : w;
 }
+
+// Radicais que os rips usam no NOME da faixa de comentario, por idioma. Sao
+// radicais e nao a palavra inteira de proposito: o nome chega CORTADO (o campo
+// do cabecalho tem 48 bytes -- "Commentary by Aron Warner/Vicky Jenson/Andrew A"
+// e o que sobra de 53). Casam no inicio da palavra, para "Kommentarspur" passar
+// e "commented" nao.
+static const char *const COMENTARIO[] = {
+  "commentary", "commentaries", "comentario", "coment", "comentario de audio",
+  "kommentar", "commentaire", "commento", "komentarz", "komentar", "commento audio",
+};
+int audioinfo_comentario(const char *nome, int flag) {
+  size_t i;
+  if (flag) return 1;
+  if (!nome || !nome[0]) return 0;
+  for (i = 0; i < sizeof COMENTARIO / sizeof *COMENTARIO; i++) {
+    size_t ln = strlen(COMENTARIO[i]);
+    const char *p;
+    for (p = nome; *p; p++) {
+      unsigned char antes;
+      if (!strncasecmp(p, COMENTARIO[i], ln)) {
+        // inicio de palavra: nunca no meio de "acomment..." (nao existe) nem
+        // dentro de outra palavra latina.
+        antes = p == nome ? ' ' : (unsigned char)p[-1];
+        if (!((antes >= 'a' && antes <= 'z') || (antes >= 'A' && antes <= 'Z'))) return 1;
+      }
+    }
+  }
+  return 0;
+}

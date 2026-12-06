@@ -20,6 +20,15 @@ const char *audioinfo_canais(int canais);
 // 1 se o codec e Atmos por si so (mime "audio/eac3-joc").
 int audioinfo_codec_atmos(const char *codec);
 
+// 1 se a faixa e um COMENTARIO (diretor, elenco, equipe): a trilha que fala por
+// cima do filme. `flag` e o FlagCommentary do arquivo (Matroska 0x55AF, RFC
+// 9559 5.1.4.1.11); quando ele diz que sim, acabou a duvida. Quando o arquivo
+// nao traz a flag (o caso comum: MakeMKV escreve so o Name), o NOME decide, nas
+// grafias que os rips usam -- as de logs/NuvioTV002 sao "Commentary by ..." e
+// "Commentary with ...". A ordem automatica DEPLORA o comentario (audioescolha.c)
+// em vez de esconder: quem quiser a trilha escolhe na folha de Audio.
+int audioinfo_comentario(const char *nome, int flag);
+
 // "<codec> <canais>[ Atmos]". `atmos` soma ao que o codec ja diz. Devolve o
 // comprimento escrito; 0 (e out vazio) quando o codec e desconhecido.
 int audioinfo_texto(const char *codec, int canais, int atmos, char *out, size_t n);

@@ -647,6 +647,9 @@ static void escolherAudioPreferido(void) {
     // da Samsung, entao DTS/TrueHD concorre igual (dts = 0): no idioma vale a
     // primeira faixa do arquivo, seja qual for o codec (dono, 15/10).
     c[i].dts = 0; c[i].pode = 1; c[i].numero = faixaAudio[i].numero;
+    // A commentary still goes last, on every target: it is the wrong default
+    // wherever it plays.
+    c[i].comentario = faixaAudio[i].comentario;
   }
   k = audioesc_escolher(c, nAudio, &o);
   if (k < 0 || k == audioAtual) return;
