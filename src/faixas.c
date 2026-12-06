@@ -1921,7 +1921,7 @@ static void aplicar(void) {
   { const VideoFaixa *f = video_audio(i);
     if (f && !player_id_canal()[0])
       audioesc_lembrar_faixa(f->idioma, f->codec, f->rotulo, f->canais,
-                            video_audio_numero_memoria(f)); }
+                            video_audio_numero_memoria(f), f->comentario); }
   video_escolher_audio(i);
 }
 // One of this file's own tracks from a language page (owner 18/11): what the
@@ -1932,7 +1932,8 @@ static void aplicarFaixaArquivo(int i) {
   if (!f) return;
   if (i == video_audio_arquivo_atual()) return;
   if (!player_id_canal()[0])
-    audioesc_lembrar_faixa(f->idioma, f->codec, f->rotulo, f->canais, video_audio_numero_memoria(f));
+    audioesc_lembrar_faixa(f->idioma, f->codec, f->rotulo, f->canais, video_audio_numero_memoria(f),
+                          f->comentario);
   if (audioext_tocando() || audioext_carregando()) player_toast(i18n("Back to this file's own audio…"), 2500);
   video_escolher_audio_arquivo(i);
   arqLidoEm = 0; arqAtualEm = 0;
@@ -1955,7 +1956,7 @@ static void aplicar(void) {
     { const VideoFaixa *f = video_audio(foco[0]);
       if (f && !player_id_canal()[0])
         audioesc_lembrar_faixa(f->idioma, f->codec, f->rotulo, f->canais,
-                              video_audio_numero_memoria(f)); }
+                              video_audio_numero_memoria(f), f->comentario); }
     video_escolher_audio(foco[0]);
 #endif
   } else {

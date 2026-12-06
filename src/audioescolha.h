@@ -12,8 +12,11 @@
 //   3. o segundo idioma de audio (ling_audio2);
 //   4. o idioma original do titulo (ling_original, do TMDB);
 //   5. nada: fica a que o arquivo/player escolheu.
-// Em cada idioma (2-4), uma faixa que nao e DTS/TrueHD ganha; DTS/TrueHD so
-// quando e a unica naquele idioma. No Android (o FFmpeg do player decodifica
+// Em cada idioma (2-4), a ordem e: a que nao e DTS/TrueHD, a que nao e
+// COMENTARIO, e a primeira. Um comentario so ganha quando o idioma nao tem
+// outra faixa tocavel: ai e melhor que nada, e a folha de Audio continua
+// abrindo para quem quiser a trilha. DTS/TrueHD so quando e a unica
+// naquele idioma. No Android (o FFmpeg do player decodifica
 // tudo) nao ha essa regra: o alvo marca dts = 0 e vale a primeira do idioma. Uma faixa que o alvo nao consegue tocar
 // (`pode` = 0: DTS/TrueHD no .wgt, ou no .tpk com a conversao desligada) nao
 // entra. Quem toca a escolhida (converter ou nao) e o alvo.
@@ -28,6 +31,9 @@ typedef struct {
   int dts;              // DTS ou TrueHD/MLP (audioesc_dts_truehd)
   int pode;             // o alvo toca (ou converte) esta faixa
   int numero;           // audio memory identity; -1 = unknown (no exact track)
+  // Ultimo de proposito: os chamadores constroem o candidato campo a campo, e
+  // quem nao souber (teste antigo, alvo sem cabecalho) deixa 0 = nao e.
+  int comentario;       // comentario (audioinfo_comentario): o ultimo do idioma
 } AudioCand;
 
 // De onde veio a escolha (para o log).
@@ -44,6 +50,7 @@ typedef struct {
   char idioma[16], codec[24], rotulo[112];   /* rotulo: as long as VideoFaixa.rotulo */
   int canais;
   int numero;
+  int comentario;                             // a faixa escolhida era um comentario
   char binge[128];
 } AudioLembrada;
 
@@ -54,9 +61,11 @@ void audioesc_titulo(const char *chave);
 // A pessoa escolheu esta faixa a mao (folha de audio): vale ate outro titulo.
 void audioesc_lembrar(const char *idioma, const char *codec, const char *rotulo, int canais);
 // The same with the exact track: `numero` (audio memory identity) at this source,
-// cujo bingeGroup vem de audioesc_fonte_binge. Grava no perfil.
+// cujo bingeGroup vem de audioesc_fonte_binge. Grava no perfil. `comentario`
+// marks a track that speaks over the film, so the resemblance step can tell the
+// two English AC-3 2.0 rows apart (the main one and the commentary).
 void audioesc_lembrar_faixa(const char *idioma, const char *codec, const char *rotulo, int canais,
-                            int numero);
+                            int numero, int comentario);
 // Ha escolha lembrada para o titulo atual?
 int  audioesc_tem_lembrada(void);
 // A escolha lembrada para o titulo atual, ou NULL.

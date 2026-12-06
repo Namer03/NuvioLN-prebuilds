@@ -436,6 +436,10 @@ typedef struct {
   // LING_LEG_* (#287): forcada, letreiros, SDH, completa ou comum. A lista
   // mostra ao lado de "Embutida"; a escolha automatica pesa. 0 = comum/nao se sabe.
   int  tipoLeg;
+  // Audio track that is a COMMENTARY (FlagCommentary in the file, or the name
+  // says so: audioinfo_comentario). The automatic order tries it last
+  // (audioescolha.h); the Audio sheet still lists and plays it.
+  int  comentario;
   int canais;        // original audio channels, 0 unknown
   int stream_index;  // source demux index for DTS sessions, -1 in native webOS
   int stream_id;     // original container track ID, -1 when unknown

@@ -58,11 +58,14 @@ int dados_apagar(const char *n) {
 }
 
 // --- o episodio: ingles e japones, na mesma ordem em toda a temporada ----------
-#define A(i, cod, rot, num) { i, cod, rot, 2, 0, 1, num }
+#define A(i, cod, rot, num) { i, cod, rot, 2, 0, 1, num, 0 }
+// A commentary row: same language and label as the main one, which is exactly
+// when the old rule could not tell them apart.
+#define AC(i, cod, rot, num) { i, cod, rot, 2, 0, 1, num, 1 }
 static AudioCand ep[] = {
   A("en", "audio/mp4a-latm", "English · AAC 2.0", 0),
   A("ja", "audio/mp4a-latm", "Japanese · AAC 2.0", 1),
-  A("ja", "audio/mp4a-latm", "Japanese · AAC 2.0", 2),   // comentario, mesmo rotulo
+  AC("ja", "audio/mp4a-latm", "Japanese · AAC 2.0", 2),  // comentario, mesmo rotulo
 };
 #define NEP 3
 
@@ -74,7 +77,8 @@ static int abrir(const char *titulo, const char *binge, int *origem) {
 }
 // O que faixas.c faz quando a pessoa escolhe na folha de audio.
 static void escolherAMao(int i) {
-  audioesc_lembrar_faixa(ep[i].idioma, ep[i].codec, ep[i].rotulo, ep[i].canais, ep[i].numero);
+  audioesc_lembrar_faixa(ep[i].idioma, ep[i].codec, ep[i].rotulo, ep[i].canais, ep[i].numero,
+                        ep[i].comentario);
 }
 // "Fechar o app": a sessao esquece, a tabela e relida do disco no perfil.
 static void reiniciarApp(int perfil) {

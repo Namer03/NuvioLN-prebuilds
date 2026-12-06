@@ -11,7 +11,10 @@
 static int falhas;
 static void ok(int c, const char *o) { printf("%s %s\n", c ? "ok  " : "FAIL", o); if (!c) falhas++; }
 
-#define A(i, cod, rot, ch, d, p) { i, cod, rot, ch, d, p, -1 }
+// The last two fields are the audio memory number and the commentary mark: a
+// commentary is a candidate, never a preference (see noIdioma in the rule).
+#define A(i, cod, rot, ch, d, p) { i, cod, rot, ch, d, p, -1, 0 }
+#define AC(i, cod, rot, ch, d, p) { i, cod, rot, ch, d, p, -1, 1 }   // commentary
 int main(void) {
   // Ingles DTS-HD, Ingles AC3, Sueco TrueHD, Japones AAC (original), sem etiqueta.
   AudioCand f[] = {
@@ -88,9 +91,9 @@ int main(void) {
   // The reported SDR layout: Polish AC3 5.1, Polish AC3 stereo, English AC3.
   // A shared group must not make a changed ordinal override channel identity.
   { AudioCand p[] = {
-      {"pl", "AC3", "Polish AC3 5.1", 6, 0, 1, 0},
-      {"pl", "A_AC3", "Polish AC3 2.0", 2, 0, 1, 1},
-      {"en", "AC3", "English AC3 5.1", 6, 0, 1, 2},
+      {"pl", "AC3", "Polish AC3 5.1", 6, 0, 1, 0, 0},
+      {"pl", "A_AC3", "Polish AC3 2.0", 2, 0, 1, 1, 0},
+      {"en", "AC3", "English AC3 5.1", 6, 0, 1, 2, 0},
     };
     memset(&m, 0, sizeof m);
     snprintf(m.idioma, sizeof m.idioma, "pl");
@@ -111,6 +114,59 @@ int main(void) {
     p[0].codec = ""; p[0].canais = 0;
     ok(audioesc_escolher_binge(p, 3, &m, "same-release", "en", "", "", &o) == 0,
        "missing TV metadata does not invalidate an otherwise exact track");
+  }
+
+  // A COMMENTARY IS NEVER WHAT THE AUTOMATIC ORDER PICKS, and this is the case
+  // that matters: the two remuxes from logs/NuvioTV002, where the main mix and
+  // the commentary share one language and only the row order decided.
+  {
+    // Shrek (session 21-54): DTS:X 7.1 then "Commentary by Aron Warner…".
+    // The file's order saves it today, so the same file is also tested with the
+    // commentary FIRST: the mux order must not be what protects the viewer.
+    AudioCand shrek[] = {
+      A("en", "A_DTS", "English · DTS:X 7.1", 8, 1, 1),
+      AC("en", "A_AC3", "English · Commentary by Aron Warner/Vicky Jenson/Andrew A", 2, 0, 1),
+    };
+    AudioCand shrekRev[] = {
+      AC("en", "A_AC3", "English · Commentary by Aron Warner/Vicky Jenson/Andrew A", 2, 0, 1),
+      A("en", "A_DTS", "English · DTS:X 7.1", 8, 1, 1),
+    };
+    // Fight Club (session 22-10): DTS-ES, 2026 Remix, then four FLAC commentaries.
+    AudioCand club[] = {
+      A("en", "A_DTS", "English · Original DTS-ES Surround Mix", 6, 1, 1),
+      A("en", "A_DTS", "English · 2026 Surround Remix", 6, 1, 1),
+      AC("en", "A_FLAC", "English · Commentary by director David Fincher", 2, 0, 1),
+      AC("en", "A_FLAC", "English · Commentary by screenwriter Jim Uhls", 2, 0, 1),
+    };
+    int ns = sizeof shrek / sizeof *shrek, nr = sizeof shrekRev / sizeof *shrekRev;
+    int nc = sizeof club / sizeof *club;
+
+    ok(audioesc_escolher_com(shrek, ns, NULL, "en", "", "en", &o) == 0,
+       "Shrek: the preferred English picks the DTS:X main mix, not the AC-3 commentary");
+    // Reversed: the commentary is row 0 and the main mix row 1. The mux order
+    // must not decide, so the answer is row 1.
+    ok(audioesc_escolher_com(shrekRev, nr, NULL, "en", "", "en", &o) == 1,
+       "Shrek with the commentary muxed first: the main mix (row 1), not the commentary in row 0");
+    // Only DTS rows here, so "not a commentary" ranks above "not DTS": row 0.
+    ok(audioesc_escolher_com(club, nc, NULL, "en", "", "en", &o) == 0,
+       "Fight Club: the DTS-ES main mix, not the FLAC commentaries");
+
+    // The whole language is commentary: fall through, never return -1 and let
+    // the player decide with a track nobody should start on.
+    AudioCand only[] = {
+      AC("en", "A_AC3", "English · Commentary by the director", 2, 0, 1),
+      A("fr", "A_AC3", "Français · AC-3 5.1", 6, 0, 1),
+    };
+    ok(audioesc_escolher_com(only, 2, NULL, "en", "", "", &o) == 0,
+       "only a commentary in the preferred language: it is used rather than nothing");
+
+    // Deprioritise, never hide: the commentary is still a candidate the sheet
+    // can hand over, and a commentary the target cannot play never wins.
+    AudioCand noMain[] = {
+      AC("en", "A_AC3", "English · Commentary by the director", 2, 0, 1),
+    };
+    ok(audioesc_escolher_com(noMain, 1, NULL, "en", "", "", &o) == 0,
+       "a single commentary track is still selected (deprioritised, not removed)");
   }
 
   // Detector.

@@ -57,6 +57,13 @@ static int legendaImagem(const MkvFaixa *m) {
          !strcmp(m->codec, "S_DVBSUB");
 }
 
+// Audio codecs that Samsung Tizen refuses and omits from the player track list
+// (mirrors video_tpk_codec_recusado).
+static int audioRecusado(const MkvFaixa *m) {
+  return !strncmp(m->codec, "A_DTS", 5) || !strncmp(m->codec, "A_TRUEHD", 8) ||
+         !strncmp(m->codec, "A_MLP", 5);
+}
+
 // Faixa `m` do arquivo serve para a faixa `f` da TV? Mesmo criterio do
 // nv_dvaudio_localizar (video_dvaudio.h) e do prepare() do motor DTS: idioma,
 // familia de codec (audioinfo_codec le "A_EAC3" e o "eac3" da TV) e canais; campo
@@ -159,7 +166,28 @@ static int casarTipo(int nF, const VideoFaixa *f, const MkvFaixa *fx, int n, int
   }
   // Audio com a TV listando MENOS que o arquivo (esconde DTS/TrueHD): casa por
   // atributo; as sem par seguro ficam com o rotulo da TV.
-  if (nc > nJog && tipo == MKV_AUDIO) return casarAudioPorAtributo(nF, f, fx, cand, nc, mapa) ? 3 : 0;
+  if (nc > nJog && tipo == MKV_AUDIO) {
+    // When the missing tracks match the exact count of refused DTS/TrueHD/MLP
+    // tracks, exclude those from the candidate pool so same-language playable
+    // tracks (e.g. English commentaries beside English DTS) match instead of
+    // colliding with the hidden tracks.
+    if (nJog > 0) {
+      int toc[MKV_MAX_FAIXAS], nt = 0, temRec = 0;
+      for (k = 0; k < nF; k++)
+        if (linhaDoPlayer(&f[k]) && f[k].codec[0]) {
+          const char *ft = audioinfo_codec(f[k].codec);
+          if (!strncmp(ft, "DTS", 3) || !strcmp(ft, "TrueHD") || !strcmp(ft, "MLP")) temRec = 1;
+        }
+      if (!temRec) {
+        for (j = 0; j < nc; j++) if (!audioRecusado(&fx[cand[j]])) toc[nt++] = cand[j];
+        if (nt == nJog) {
+          if (casarAudioPorAtributo(nF, f, fx, toc, nt, mapa) == nJog) return 3;
+          for (k = 0; k < nF; k++) mapa[k] = -1;
+        }
+      }
+    }
+    return casarAudioPorAtributo(nF, f, fx, cand, nc, mapa) ? 3 : 0;
+  }
   if (nc != nJog && tipo == MKV_LEG) {
     // No heap: NV_FAIXA_MAX linhas de VideoFaixa passam de 40 KB.
     VideoFaixa *jog = malloc((size_t)NV_FAIXA_MAX * sizeof *jog);
@@ -209,6 +237,9 @@ static int aplicarUma(VideoFaixa *f, const MkvFaixa *m, int ordinal) {
     // unica fonte no .tpk (o Player nao entrega isso).
     snprintf(f->codec, sizeof f->codec, "%s", m->codec);
     f->canais = m->canais;
+    // A track that speaks over the film: the flag when the file has one, the
+    // name when it does not (most files: MakeMKV writes only Name).
+    f->comentario = audioinfo_comentario(m->nome, m->comentario);
     int poeCh = ch[0] && !(meio[0] && strstr(meio, ch));
     snprintf(rot, sizeof rot, "%s%s%s%s%s", base,
              (meio[0] || poeCh) ? SEP : "", meio,

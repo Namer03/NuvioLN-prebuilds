@@ -37,6 +37,47 @@ int main(void) {
   t(NULL, 6, 1, "");
   if (strcmp(audioinfo_canais(7), "6.1")) { puts("FALHOU 6.1"); falhas++; }
   { char p[6]; audioinfo_texto("A_EAC3", 6, 1, p, sizeof p); if (strlen(p) >= sizeof p) { puts("FALHOU truncar"); falhas++; } }
+  // Commentary: the flag wins, and the name heuristic covers the files that
+  // never set it (makeMKV writes a name; FlagCommentary 0x55AF is rare).
+  {
+    static const struct { const char *n; int f; int quer; } C[] = {
+      // Seen in logs/NuvioTV002, all English.
+      { "Commentary by Aron Warner/Vicky Jenson/Andrew A", 0, 1 },
+      { "Commentary by director David Fincher", 0, 1 },
+      { "Commentary with Director of Photography Roger A", 0, 1 },
+      { "Audio Commentary", 0, 1 },
+      { "Director's Commentary", 0, 1 },
+      // Other languages, for files that name the track in their own language.
+      { "Coment\xc3\xa1rio do diretor", 0, 1 },
+      { "Comentario del director", 0, 1 },
+      { "Kommentar des Regisseurs", 0, 1 },
+      { "Commentaire du r\xc3\xa9" "alisateur", 0, 1 },
+      { "Commento del regista", 0, 1 },
+      { "Komentarz re\xc5\xbcysera", 0, 1 },
+      // The flag alone, whatever the name says.
+      { "English", 1, 1 },
+      { "", 1, 1 },
+      { "Japanese 5.1", 1, 1 },
+      // NOT a commentary: names that merely contain a lookalike word.
+      { "", 0, 0 },
+      { "DTS:X 7.1", 0, 0 },
+      { "English / E-AC-3 / 2.0 / AMZN", 0, 0 },
+      { "Original DTS-ES Surround Mix", 0, 0 },
+      { "2026 Surround Remix", 0, 0 },
+      { "BTM DDP 7.1", 0, 0 },
+      { "Dub, \xd0\x9d\xd0\xb5\xd0\xb2\xd0\xb0\xd1\x84\xd0\xb8\xd0\xbb\xd1\x8c\xd0\xbc/\xd0\x9a\xd0\xb8\xd0\xbd\xd0\xbe\xd0\xbf\xd0\xbe\xd0\xb8\xd1\x81\xd0\xba HD", 0, 0 },
+      { "Commentaries", 0, 1 },
+      { "Commented version", 0, 0 },
+      { NULL, 0, 0 },
+    };
+    for (size_t i = 0; i < sizeof C / sizeof *C; i++) {
+      int got = audioinfo_comentario(C[i].n, C[i].f);
+      if (got != C[i].quer) {
+        printf("FALHOU comentario(\"%s\", %d) -> %d (queria %d)\n", C[i].n ? C[i].n : "NULL", C[i].f, got, C[i].quer);
+        falhas++;
+      }
+    }
+  }
   puts(falhas ? "audioinfo: FALHOU" : "audioinfo: ok");
   return falhas != 0;
 }

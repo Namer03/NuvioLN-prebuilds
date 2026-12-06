@@ -31,6 +31,9 @@ typedef struct {
   char codec[24];     // CodecID ("S_TEXT/UTF8", "S_HDMV/PGS")
   int  forcado;       // FlagForced: so letreiros/falas em lingua estrangeira
   int  sdh;           // FlagHearingImpaired (#287): legenda para surdos
+  // FlagCommentary (0x55AF, RFC 9559 5.1.4.1.11): a trilha de audio fala por
+  // cima do filme. Raro no arquivo, mas quando vem e a palavra final.
+  int  comentario;
   int  canais;        // Audio > Channels (2, 6, 8); 0 quando nao informado
   // Dolby Vision configuration record (BlockAdditionMapping dvcC/dvvC) of a
   // video track: the file's own word on profile and layers. dvPerfil 0 = none.

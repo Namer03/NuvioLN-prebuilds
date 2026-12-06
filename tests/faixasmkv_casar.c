@@ -159,6 +159,40 @@ int main(void) {
     ok(faixasmkv_idiomas_coerentes(lv, 2, fx2, idx), "faixa sem par: ignorada", "");
   }
 
+  // Same language for refused DTS and playable commentary (Shrek: 2 en tracks,
+  // TV lists 1 en without codec/channels): excluding refused DTS identifies the
+  // AC-3 commentary so the automatic order does not leave it playing.
+  mkv(&fx[0], 1, "V_MPEGH/ISO/HEVC", "", "", 0);
+  mkv(&fx[1], 2, "A_DTS", "eng", "DTS:X 7.1", 8);
+  mkv(&fx[2], 2, "A_AC3", "eng", "Commentary by Aron Warner", 2);
+  tv(&a[0], 0, "en");
+  faixasmkv_aplicar(a, 1, NULL, 0, fx, 3);
+  ok(!strcmp(a[0].codec, "A_AC3") && a[0].canais == 2 && a[0].comentario == 1 &&
+     strstr(a[0].rotulo, "Commentary") != NULL,
+     "Shrek: DTS eng + AC3 eng commentary, TV [en] gets commentary", a[0].rotulo);
+
+  // Fight Club: 2 DTS eng + 4 FLAC eng commentaries, TV lists 4 en.
+  mkv(&fx[1], 2, "A_DTS", "eng", "Original DTS-ES Surround Mix", 6);
+  mkv(&fx[2], 2, "A_DTS", "eng", "2026 Surround Remix", 6);
+  mkv(&fx[3], 2, "A_FLAC", "eng", "Commentary by director David Fincher", 2);
+  mkv(&fx[4], 2, "A_FLAC", "eng", "Commentary by director and actors", 2);
+  mkv(&fx[5], 2, "A_FLAC", "eng", "Commentary by screenwriter", 2);
+  mkv(&fx[6], 2, "A_FLAC", "eng", "Commentary by cinematographer", 2);
+  tv(&a[0], 0, "en"); tv(&a[1], 1, "en"); tv(&a[2], 2, "en"); tv(&a[3], 3, "en");
+  faixasmkv_aplicar(a, 4, NULL, 0, fx, 7);
+  ok(!strcmp(a[0].codec, "A_FLAC") && !strcmp(a[3].codec, "A_FLAC") &&
+     a[0].comentario == 1 && a[1].comentario == 1 && a[2].comentario == 1 && a[3].comentario == 1,
+     "Fight Club: 2 DTS + 4 FLAC commentaries, TV [4x en] all marked", a[0].rotulo);
+
+  // Guard against truncated TV list: non-refused count (2) != TV count (1).
+  mkv(&fx[1], 2, "A_DTS", "eng", "DTS 5.1", 6);
+  mkv(&fx[2], 2, "A_AC3", "eng", "Main", 6);
+  mkv(&fx[3], 2, "A_AC3", "eng", "Commentary", 2);
+  tv(&a[0], 0, "en");
+  faixasmkv_aplicar(a, 1, NULL, 0, fx, 4);
+  ok(!strcmp(a[0].rotulo, "TV1") && !a[0].codec[0] && a[0].comentario == 0,
+     "truncated list (2 non-refused vs 1 TV): stays unmatched", a[0].rotulo);
+
   printf(falhas ? "faixasmkv_casar: %d FALHA(S)\n" : "faixasmkv_casar: tudo ok\n", falhas);
   return falhas != 0;
 }

@@ -26,6 +26,7 @@
 #include "idioma.h"
 #include "linguas.h"
 #include "audioescolha.h"
+#include "audioinfo.h"
 #include "mkv.h"
 #include "capmkv.h"
 #include "mkvass.h"
@@ -567,6 +568,7 @@ static void escolherAudioPreferido(void) {
     c[i].dts = f->numero < 0 || audioesc_dts_truehd(f->codec, f->rotulo);
     c[i].pode = f->numero >= 0 || convPossivel();
     c[i].numero = video_audio_numero_memoria(f);
+    c[i].comentario = f->comentario;
   }
   k = audioesc_escolher(c, nAudio, &o);
   if (k >= 0 && k == audioAtual) {
@@ -2227,11 +2229,13 @@ static int trilhaPelaOrdem(void) {
   for (i = 0; i < mkvN && n < MKV_MAX_FAIXAS; i++) {
     if (mkvFx[i].tipo != 2) continue;
     rec[n] = faixaRecusada(&mkvFx[i]); num[n] = mkvFx[i].numero;
+    memset(&c[n], 0, sizeof c[n]);
     c[n].idioma = mkvFx[i].idioma; c[n].codec = mkvFx[i].codec; c[n].rotulo = mkvFx[i].nome;
     c[n].canais = mkvFx[i].canais;
     c[n].dts = rec[n] || audioesc_dts_truehd(mkvFx[i].codec, "");
     c[n].pode = !rec[n] || pode;
     c[n].numero = 0x40000000 | mkvFx[i].numero;   // same MKV identity as the converted menu
+    c[n].comentario = audioinfo_comentario(mkvFx[i].nome, mkvFx[i].comentario);
     n++;
   }
   k = audioesc_escolher(c, n, NULL);
