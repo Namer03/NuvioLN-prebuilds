@@ -795,9 +795,11 @@ typedef enum {
   // mpv engine test (claude/mpv-tizen-PLAN.md, .tpk NuvioTpk60/NuvioTpk with libmpv.so):
   // Player engine 0 Samsung / 1 mpv (test); mpv audio 0 Stereo / 1 Passthrough;
   // mpv cache 0 Small / 1 Medium / 2 mpv default; mpv HDR10 info 0 On / 1 Off;
-  // mpv display bind 0 Main thread / 1 mpv thread; Window mode (own-window host)
-  // 0 Opaque + video / 1 Translucent. LOCAL, append-only.
+  // mpv display bind 0 mpv thread (KhooLy's original) / 1 Main thread; Window mode
+  // (own-window host) 0 Opaque + video / 1 Translucent; mpv submit lock and mpv
+  // struct check 0 Off (KhooLy's original) / 1 On. LOCAL, append-only.
   AJ_MPV_MOTOR, AJ_MPV_AUDIO, AJ_MPV_CACHE, AJ_MPV_HDR10, AJ_MPV_BIND, AJ_JANELA_MODO,
+  AJ_MPV_SERIAL, AJ_MPV_TAMANHO,
   AJ_N
 } OpcaoId;
 _Static_assert(DEBRID_RD == 0 && DEBRID_TB == 1 && DEBRID_PM == 2 && DEBRID_AD == 3,
@@ -870,7 +872,8 @@ static const char *V_MPV_MOTOR[] = { "Samsung", "mpv (test)" };
 static const char *V_MPV_AUDIO[] = { "Stereo", "Passthrough" };
 static const char *V_MPV_CACHE[] = { "Small", "Medium", "mpv default" };
 static const char *V_MPV_HDR10[] = { "On", "Off" };
-static const char *V_MPV_BIND[] = { "Main thread", "mpv thread" };
+static const char *V_MPV_BIND[] = { "mpv thread", "Main thread" };
+static const char *V_MPV_LIGA[] = { "Off", "On" };
 static const char *V_JANELA_MODO[] = { "Opaque + video", "Translucent" };
 static const char *V_LIGA_AUTO[] = { "Ligado", "Desligado", "Automático" };
 // Estilo da fileira de formato do player; o indice e o PLR_FMT_* de ajustes.h
@@ -2030,8 +2033,10 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("mpv audio", V_MPV_AUDIO, 2),            // local: mpvAudioLocal
   ESC("mpv cache", V_MPV_CACHE, 3),            // local: mpvCacheLocal
   ESC("mpv HDR10 info", V_MPV_HDR10, 2),       // local: mpvHdr10Local
-  ESC("mpv display bind", V_MPV_BIND, 2),      // local: mpvDisplayBindLocal
+  ESC("mpv display bind", V_MPV_BIND, 2),      // local: mpvBindLocal
   ESC("Window mode", V_JANELA_MODO, 2),        // local: windowModeLocal (own-window host)
+  ESC("mpv submit lock", V_MPV_LIGA, 2),       // local: mpvSerialLocal
+  ESC("mpv struct check", V_MPV_LIGA, 2),      // local: mpvSizeCheckLocal
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -2407,7 +2412,9 @@ static const char *CHAVE[] = {
   "torboxAudioModoLocal",   /* was torboxAudioLocal (4 values, 13-14/11): new key, everyone starts on Passthrough */
   "frameRateMatchLocal",
   "miniaturaQualidadeLocal", "miniaturaDecoderLocal",
-  "mpvEngineLocal", "mpvAudioLocal", "mpvCacheLocal", "mpvHdr10Local", "mpvDisplayBindLocal", "windowModeLocal",
+  "mpvEngineLocal", "mpvAudioLocal", "mpvCacheLocal", "mpvHdr10Local",
+  "mpvBindLocal",   /* was mpvDisplayBindLocal (0 Main thread): new key, everyone starts on mpv thread */
+  "windowModeLocal", "mpvSerialLocal", "mpvSizeCheckLocal",
 };
 // QUATRO VETORES PARALELOS indexados pelo mesmo enum AJ_*: OPCOES, CHAVE,
 // valor e as secoes. OPCOES ja e declarado [AJ_N], e `valor` aceita inicializacao
@@ -3222,7 +3229,9 @@ int ajustes_mpv_motor(void)  { return valor[AJ_MPV_MOTOR] == 1; }
 int ajustes_mpv_audio(void)  { return valor[AJ_MPV_AUDIO] == 1; }      // 1 = Passthrough
 int ajustes_mpv_cache(void)  { int v = valor[AJ_MPV_CACHE]; return v < 0 || v > 2 ? 0 : v; }
 int ajustes_mpv_hdr10(void)  { return valor[AJ_MPV_HDR10] != 1; }      // 1 = send it
-int ajustes_mpv_bind_mpv(void) { return valor[AJ_MPV_BIND] == 1; }     // 1 = on mpv's thread
+int ajustes_mpv_bind_mpv(void) { return valor[AJ_MPV_BIND] != 1; }     // 1 = on mpv's thread (KhooLy's original)
+int ajustes_mpv_serial(void)  { return valor[AJ_MPV_SERIAL] == 1; }
+int ajustes_mpv_tamanho(void) { return valor[AJ_MPV_TAMANHO] == 1; }
 int ajustes_janela_translucida(void) { return valor[AJ_JANELA_MODO] == 1; }
 // The own-window host reads data/janela-modo.txt before the app runs (tpk_janela.c).
 static void ajJanelaModoGravar(void) {
@@ -3510,7 +3519,7 @@ static int ajOpcaoDisponivel(int op) {
   if (op == AJ_FONTE_PRECARREGAR || op == AJ_TUNNELING || op == AJ_QUADROS_TAXA) return 0;
   if (op == AJ_MINI_QUALIDADE || op == AJ_MINI_DECODER) return 0;
 #endif
-  if (op >= AJ_MPV_MOTOR && op <= AJ_JANELA_MODO) return ajMpvVisivel(op);
+  if (op >= AJ_MPV_MOTOR && op <= AJ_MPV_TAMANHO) return ajMpvVisivel(op);
 #ifndef NV_TOUCH_UI
   if (op == AJ_INTERFACE_MODO) return 0;
 #endif
@@ -6653,7 +6662,7 @@ static int somenteDesteAparelho(int op) {
     case AJ_TUNNELING:     /* Hardware playback capabilities belong to this device. */
     case AJ_QUADROS_TAXA:  /* the display modes belong to this panel */
     case AJ_MINI_QUALIDADE: case AJ_MINI_DECODER: /* thumbnails made on this device */
-    case AJ_MPV_MOTOR: case AJ_MPV_AUDIO: case AJ_MPV_CACHE: case AJ_MPV_HDR10: case AJ_MPV_BIND: case AJ_JANELA_MODO: /* this TV's player test */
+    case AJ_MPV_MOTOR: case AJ_MPV_AUDIO: case AJ_MPV_CACHE: case AJ_MPV_HDR10: case AJ_MPV_BIND: case AJ_JANELA_MODO: case AJ_MPV_SERIAL: case AJ_MPV_TAMANHO: /* this TV's player test */
     case AJ_HDR_INTERFACE: /* HDR output belongs to this panel. */
     case AJ_HDR_UI:         /* o painel e desta TV */
     case AJ_LEG_SYNC_AUTO: /* escolha local desta TV */
@@ -6738,7 +6747,7 @@ static int soNaTv(int op) {
     case AJ_INTERFACE_MODO: case AJ_MIC_BUSCA: case AJ_TECLADO_ANDROID:
     case AJ_TUNNELING: case AJ_QUADROS_TAXA: case AJ_HDR_INTERFACE: case AJ_HDR_UI: case AJ_LEG_SYNC_AUTO:
     case AJ_MINI_QUALIDADE: case AJ_MINI_DECODER:
-    case AJ_MPV_MOTOR: case AJ_MPV_AUDIO: case AJ_MPV_CACHE: case AJ_MPV_HDR10: case AJ_MPV_BIND: case AJ_JANELA_MODO:
+    case AJ_MPV_MOTOR: case AJ_MPV_AUDIO: case AJ_MPV_CACHE: case AJ_MPV_HDR10: case AJ_MPV_BIND: case AJ_JANELA_MODO: case AJ_MPV_SERIAL: case AJ_MPV_TAMANHO:
     case AJ_PLAYER_EXTERNO: case AJ_PLAYER_ANIME: case AJ_VIDRO_QUALIDADE:
     case AJ_DET_SO_CINEMETA: case AJ_BUSCA_CINEMETA:
     case AJ_FONTE_MANUAL: case AJ_FONTE_AUTO: case AJ_FONTE_REPOR: case AJ_FONTE_TEXTO: case AJ_FONTE_PRAZO:
@@ -7360,7 +7369,7 @@ static int foraDestaPlataforma(int op) {
   if (op == AJ_FONTE_PRECARREGAR || op == AJ_LEG_SYNC_AUDIO || op == AJ_LEG_SYNC_AUDIO_MOVEL || op == AJ_TUNNELING || op == AJ_QUADROS_TAXA) return 1;
   if (op == AJ_MINI_QUALIDADE || op == AJ_MINI_DECODER) return 1;
 #endif
-  if (op >= AJ_MPV_MOTOR && op <= AJ_JANELA_MODO && !ajMpvVisivel(op)) return 1;
+  if (op >= AJ_MPV_MOTOR && op <= AJ_MPV_TAMANHO && !ajMpvVisivel(op)) return 1;
 #ifndef NV_TB_QUEIMA
   // TorBox burn-in plays TorBox's HLS on the native players only (tbburn.h).
   if (op == AJ_TB_PLANO || op == AJ_LEG_QUEIMAR || op == AJ_TB_AUDIO) return 1;
@@ -8704,7 +8713,9 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_MPV_AUDIO: return "Stereo: mpv decodes every audio track to stereo. Passthrough (test, not built yet): AC3, E-AC3 and AAC go to the TV as they are. Applies when the next video opens.";
     case AJ_MPV_CACHE: return "How much video mpv keeps in memory. Small: 32 MB ahead, 8 MB behind. Medium: 64 / 16 MB. mpv default: about 150 / 50 MB, may make the TV close the app. Applies when the next video opens.";
     case AJ_MPV_HDR10: return "Send the video's HDR10 information to the TV (not built yet in this test). Applies when the next video opens.";
-    case AJ_MPV_BIND: return "Where mpv attaches the video plane to the window. Main thread is what other Tizen apps do. Applies when the next video opens.";
+    case AJ_MPV_BIND: return "Where mpv attaches the video plane to the window. mpv thread: KhooLy's original, works on Tizen 6. Main thread: what other Tizen 9 apps do; try it if the video does not show. Applies when the next video opens.";
+    case AJ_MPV_SERIAL: return "Off: mpv feeds the TV's decoder as in KhooLy's original. On: seeking, track changes and closing wait for packets still being sent, one seek at a time. Try On if seeking or changing tracks crashes. Applies when the next video opens.";
+    case AJ_MPV_TAMANHO: return "On: mpv refuses the TV's decoder when its data layout differs from mpv's. Off: KhooLy's original. The sizes are logged either way. Restart the app to apply.";
     case AJ_JANELA_MODO: return "Opaque + video: the window hides the TV's home screen and the video shows through. Translucent: the old way, if the video does not show. Restart the app to apply.";
     case AJ_MINI_DECODER: return "CPU: o processador decodifica, sem disputar o vídeo. GPU: o decodificador de vídeo, bem mais rápido; se ele não ficar pronto enquanto o título abre, o título usa a CPU. Vale a partir do próximo título.";
     case AJ_TUNNELING: return "Sincronização de áudio e vídeo por hardware. Pode melhorar a reprodução em alguns aparelhos Android TV. Vale a partir do próximo vídeo.";

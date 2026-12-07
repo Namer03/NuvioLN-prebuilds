@@ -131,7 +131,9 @@ int ajustes_mpv_motor(void);      // 1 = Player engine mpv (test)
 int ajustes_mpv_audio(void);      // 1 = Passthrough
 int ajustes_mpv_cache(void);      // 0 Small, 1 Medium, 2 mpv default
 int ajustes_mpv_hdr10(void);      // 1 = send HDR10 info
-int ajustes_mpv_bind_mpv(void);   // 1 = set_ecore_display on mpv's thread
+int ajustes_mpv_bind_mpv(void);   // 1 = set_ecore_display on mpv's thread (default)
+int ajustes_mpv_serial(void);     // 1 = MPV_ESPLUS_SERIAL (submit lock)
+int ajustes_mpv_tamanho(void);    // 1 = MPV_ESPLUS_SIZECHECK (struct check)
 int ajustes_janela_translucida(void);
 int ajustes_hdr_interface(void); // Experimental Android HDR output; default off.
 int ajustes_hdr_ui(void);   // #205: 1 = Automatico (padrao), 0 = Desligado

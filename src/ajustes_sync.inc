@@ -8,7 +8,7 @@ static int ajustePortavel(int op) {
   switch (op) {
     // Experimental DV7 conversion stays on this TV, outside account sync.
     case AJ_DV7: case AJ_DV_AUDIO_FIXO: case AJ_BUFFER_DADOS: case AJ_RAM_OVERLAY: case AJ_RAM_VERDE: case AJ_MP4_BD_TEST: case AJ_DV7_MAPPING: case AJ_BUFFER_NATIVE_CONNECTIONS: case AJ_BUFFER_CONVERSION_CONNECTIONS: return 0;
-    case AJ_MPV_MOTOR: case AJ_MPV_AUDIO: case AJ_MPV_CACHE: case AJ_MPV_HDR10: case AJ_MPV_BIND: case AJ_JANELA_MODO: return 0;
+    case AJ_MPV_MOTOR: case AJ_MPV_AUDIO: case AJ_MPV_CACHE: case AJ_MPV_HDR10: case AJ_MPV_BIND: case AJ_JANELA_MODO: case AJ_MPV_SERIAL: case AJ_MPV_TAMANHO: return 0;
     case AJ_EXT_AUDIO: case AJ_EXT_AUDIO_CACHE: case AJ_EXT_AUDIO_PASSO: case AJ_EXT_AUDIO_GRANDE: case AJ_EXT_AUDIO_MODO: case AJ_EXT_AUDIO_SERIE: case AJ_EXT_AUDIO_SEGUIR: case AJ_EXT_AUDIO_AVISO: case AJ_EXT_AUDIO_AUTO: case AJ_EXT_AUDIO_COPIAS: case AJ_EXT_AUDIO_ORDEM: case AJ_EXT_AUDIO_BUFOR: case AJ_UPDATE_NOTIFICATIONS: case AJ_REMEMBER_PROFILE: return 0;
     case AJ_AMPLIAR_UI: case AJ_RESOLUCAO: case AJ_TEX_MB: case AJ_QUALIDADE_IMG:
     case AJ_GPU_EFEITOS: case AJ_ITENS_FILEIRA:

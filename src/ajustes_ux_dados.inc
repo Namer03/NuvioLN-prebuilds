@@ -338,7 +338,8 @@ static const char *uxSinonimos(int op) {
     case AJ_MINI_QUALIDADE: case AJ_MINI_DECODER:
       return "miniatura barra tempo qualidade resolucao decodificador cpu gpu hardware";
     case AJ_MPV_MOTOR: case AJ_MPV_AUDIO: case AJ_MPV_CACHE: case AJ_MPV_HDR10: case AJ_MPV_BIND:
-      return "mpv player engine samsung test audio stereo passthrough cache hdr10 display";
+    case AJ_MPV_SERIAL: case AJ_MPV_TAMANHO:
+      return "mpv player engine samsung test audio stereo passthrough cache hdr10 display bind submit lock seek struct check";
     case AJ_JANELA_MODO:
       return "window mode opaque translucent video wayland";
     default: return "";

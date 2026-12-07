@@ -5,7 +5,8 @@
 #   bash tools/mpv-tpk/build.sh [dir]     # default ~/.nuvio-mpv-tpk
 #
 # Source: the owner's fork of KhooLy's mpv (github.com/Namer03/mpv), branch
-# nuvio/tizen-esplus, pinned below. That fork carries KhooLy's Tizen work
+# nuvio/esplus-khooly, pinned below: KhooLy's tizen-esplus as it is (default
+# behaviour) plus our Tizen 9 changes as opt-in switches. That fork carries KhooLy's Tizen work
 # (esplusplayer video plane, decoder and audio output) and our fixes; fixes go
 # back to KhooLy as PRs. Its ci/tizen/build.sh builds a static FFmpeg, libass,
 # libplacebo and mbedTLS into one libmpv.so.
@@ -22,7 +23,7 @@ set -eu
 cd "$(dirname "$0")/../.." && source tools/ctr.sh
 
 MPV_REPO=https://github.com/Namer03/mpv.git
-MPV_COMMIT=1c2248c406f467460a6807c5049ea7109b38d48a
+MPV_COMMIT=839fe74763472d8acc62229a1a824235b3502d0d
 
 W="${1:-${NUVIO_MPV_TPK:-$HOME/.nuvio-mpv-tpk}}"
 mkdir -p "$W"
@@ -30,7 +31,7 @@ if [ ! -d "$W/mpv/.git" ]; then
   git init -q "$W/mpv"
   git -C "$W/mpv" remote add origin "$MPV_REPO"
 fi
-git -C "$W/mpv" fetch -q --depth 50 origin nuvio/tizen-esplus
+git -C "$W/mpv" fetch -q --depth 50 origin nuvio/esplus-khooly
 git -C "$W/mpv" checkout -q "$MPV_COMMIT"
 FULL=$(git -C "$W/mpv" rev-parse HEAD)
 

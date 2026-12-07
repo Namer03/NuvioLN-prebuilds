@@ -406,6 +406,8 @@
   0, // mpvAudioLocal: Stereo
   0, // mpvCacheLocal: Small
   0, // mpvHdr10Local: On
-  0, // mpvDisplayBindLocal: Main thread
+  0, // mpvBindLocal: mpv thread (KhooLy's original)
   0, // windowModeLocal: Opaque + video
+  0, // mpvSerialLocal: Off
+  0, // mpvSizeCheckLocal: Off
 

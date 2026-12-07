@@ -618,14 +618,20 @@ void video_mpv_desenhar(void) {
 
 // ---------------------------------------------------------------- create
 static void bindNoPrincipal(void) {
-  // The fork's tizen_esplus.c reads these at set_ecore_display time.
-  if (ajustes_mpv_bind_mpv()) { setenv("MPV_ESPLUS_BIND", "mpv", 1); }
-  else {
+  // mpv fork nuvio/esplus-khooly (tizen_esplus.c): KhooLy's original unless a
+  // switch is on. BIND and SERIAL are read when the esplus session starts
+  // (each open), SIZECHECK once per process (first esplus load).
+  if (ajustes_mpv_bind_mpv()) {
+    setenv("MPV_ESPLUS_BIND", "mpv", 1);
+    unsetenv("MPV_ESPLUS_RUNNER");
+  } else {
     char hex[32];
     snprintf(hex, sizeof hex, "%lx", (unsigned long)(uintptr_t)tpk_principal_rodar);
     setenv("MPV_ESPLUS_RUNNER", hex, 1);
-    unsetenv("MPV_ESPLUS_BIND");
+    setenv("MPV_ESPLUS_BIND", "main", 1);
   }
+  setenv("MPV_ESPLUS_SERIAL", ajustes_mpv_serial() ? "1" : "0", 1);
+  setenv("MPV_ESPLUS_SIZECHECK", ajustes_mpv_tamanho() ? "1" : "0", 1);
 }
 
 static int criar(void) {
@@ -746,10 +752,11 @@ static void mAbrir(const char *url, const char *cab) {
   { const char *u = url ? url : "";
     const char *q = strpbrk(u, "?#");
     snprintf(urlLog, sizeof urlLog, "%.*s%s", (int)(q ? (size_t)(q - u) : strlen(u)) > 120 ? 120 : (int)(q ? (size_t)(q - u) : strlen(u)), u, q ? "?..." : ""); }
-  printf("[mpv] open %s | settings: audio %s, cache %s, HDR10 info %s (not built yet), display bind %s, window %s, %zu header bytes%s%s\n",
+  printf("[mpv] open %s | settings: audio %s, cache %s, HDR10 info %s (not built yet), display bind %s, submit lock %s, struct check %s, window %s, %zu header bytes%s%s\n",
          urlLog, ajustes_mpv_audio() ? "Passthrough (NOT BUILT YET: stereo)" : "Stereo",
          cache == 0 ? "Small 32/8 MiB" : cache == 1 ? "Medium 64/16 MiB" : "mpv default (150/50)",
          ajustes_mpv_hdr10() ? "On" : "Off", ajustes_mpv_bind_mpv() ? "mpv thread" : "main thread",
+         ajustes_mpv_serial() ? "On" : "Off", ajustes_mpv_tamanho() ? "On" : "Off",
          tpk_janela_propria() ? "own" : "?", usado, iniPend ? " start-at-point" : "", ehResume ? " resume" : "");
   fflush(stdout);
   abriuEmMs = (unsigned)(agoraNs() / 1000000LL);
