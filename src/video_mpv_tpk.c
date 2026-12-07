@@ -459,10 +459,19 @@ static void *procGl(void *ctx, const char *nome) {
 static int criarRender(void) {
   mpv_opengl_init_params gl = { .get_proc_address = procGl, .get_proc_address_ctx = NULL };
   int adv = 1;
+  /* The gpu renderer, not gpu-next: esplus puts the video on the hardware
+   * plane through hwdec overlay mode (overlay_frame), which only the gpu
+   * renderer drives. Newer mpv (the mpvNova base) picks gpu-next for libmpv
+   * by default, and gpu-next crashed on the first esplus frame. KhooLy's mpv
+   * fell back to gpu by itself (gpu-next only with vo=gpu-next). An older
+   * libmpv without MPV_RENDER_PARAM_RENDERER ignores the unknown param. */
   mpv_render_param ps[] = {
     { MPV_RENDER_PARAM_API_TYPE, (void *)MPV_RENDER_API_TYPE_OPENGL },
     { MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gl },
     { MPV_RENDER_PARAM_ADVANCED_CONTROL, &adv },
+#ifdef MPV_RENDER_RENDERER_GPU
+    { MPV_RENDER_PARAM_RENDERER, (void *)MPV_RENDER_RENDERER_GPU },
+#endif
     { 0, NULL } };
   int r = M.render_context_create(&rc, mpv, ps);
   etapa("%s mpv-render-context GLES%d -> %d %s (app thread tid %lu)", r >= 0 ? "ok" : "fail", tpk_gles_versao(), r,
