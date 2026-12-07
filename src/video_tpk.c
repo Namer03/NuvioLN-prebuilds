@@ -5196,6 +5196,10 @@ void video_escolher_legenda(int i) {
   // Faixa so do app (PGS, numero -1): nada a escrever no player.
   if (i >= 0 && faixaLeg[i].numero < 0) { legendaMarcarEnvio(-1); return; }
   if (i < 0) legendaMarcarEnvio(-1);
+  // mpv draws the file's subtitles itself: "off" (or the app's overlay taking
+  // the track, "mpv subtitles" = Nuvio) must reach it, or both draw (S95C
+  // 07/12/2026: duplicated subtitles). The Samsung player only hands cues.
+  if (i < 0 && hEscolher && video_mpv_ativo()) hEscolher(1, -1);
   if (i >= 0 && hEscolher) {
     if (!comecou || SDL_GetTicks() - comecouEm < LEG_ACOMODAR_MS ||
         atomic_load(&buscaAlvoMs) >= 0) { legPend = i; return; }

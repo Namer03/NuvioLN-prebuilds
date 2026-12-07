@@ -49,6 +49,7 @@ void video_mpv_legenda_escala(void) {}
 #include <GLES2/gl2.h>
 #include "ajustes.h"
 #include "assperf.h"
+#include "legimagem.h"   // Picture sync: the video plane's delay behind the graphics layer
 #include "tpk_egl.h"
 
 void nv_tpk40_etapa(const char *linha);
@@ -263,6 +264,20 @@ static int prop(const char *k, const char *v) {
   if (r < 0) printf("[mpv] property %s=%s refused: %s\n", k, v, M.error_string ? M.error_string(r) : "?");
   return r;
 }
+// sub-delay = Delay (Style) + Picture sync (normal scenes, legimagem.c). esplus
+// shows the picture on the TV's video plane, behind the graphics layer mpv's
+// subtitles are drawn on; mpv's own clock follows its placeholder frame, not
+// that picture (S95C 07/12/2026: "not synced at all" without it). Any thread.
+static atomic_int atrasoUlt;   // the last Delay the app sent (ms)
+static void subAtraso(void) {
+  char s[32];
+  int leve = 0, pesada = 0, ag = 0, a = atomic_load(&atrasoUlt);
+  if (!mpv) return;
+  legimagem_valores(&leve, &pesada, &ag);
+  snprintf(s, sizeof s, "%.3f", (a + leve) / 1000.0);
+  prop("sub-delay", s);
+  printf("[mpv] sub-delay %s s (Delay %d ms + Picture sync %d ms)\n", s, a, leve);
+}
 static void cmd(const char *a, const char *b, const char *c, const char *d) {
   const char *args[] = { a, b, c, d, NULL };
   int r = M.command(mpv, args);
@@ -349,6 +364,12 @@ static void *eventos(void *arg) {
       case MPV_EVENT_NONE: break;
       case MPV_EVENT_LOG_MESSAGE: {
         mpv_event_log_message *m = e->data;
+        // libass's per-glyph font picks and the font folder listing: hundreds
+        // of lines in a busy sign scene (--msg-level does not filter what a
+        // client asked for).
+        if (!strcmp(m->prefix, "sub/ass") && !strcmp(m->level, "v") &&
+            (strstr(m->text, "fontselect:") || strstr(m->text, "Loading font file")))
+          break;
         printf("[mpv] %s/%s: %s", m->prefix, m->level, m->text);
         break;
       }
@@ -362,6 +383,7 @@ static void *eventos(void *arg) {
         printf("[mpv] file loaded in %u ms (%s), duration %.1f s\n", ms, urlLog, d);
         diagnosticoAberto();
         listarFaixas();
+        subAtraso();   // Picture sync from the start, not only after a Style change
         if (!prontoEnviado) { prontoEnviado = 1; nv_tpk_video_evento(EV_PRONTO, (int)(d * 1000), 0); }
         if (iniPend) { iniPend = 0; nv_tpk_video_evento(EV_INICIO, iniMs, 0); }
         break;
@@ -902,7 +924,7 @@ static void mEscolher(int tipo, int idx) {
       if (idx < 0) { prop("sid", "no"); atomic_store(&temLegenda, 0); }
       else { snprintf(s, sizeof s, "%d", idx + 1); prop("sid", s); atomic_store(&temLegenda, 1); }
       break;
-    case 2: snprintf(s, sizeof s, "%.3f", idx / 1000.0); prop("sub-delay", s); break;
+    case 2: atomic_store(&atrasoUlt, idx); subAtraso(); break;
     case 3: {
       int r;
       snprintf(s, sizeof s, "%.2f", (idx < 25 ? 25 : idx > 400 ? 400 : idx) / 100.0);

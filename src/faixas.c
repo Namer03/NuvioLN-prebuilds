@@ -1341,13 +1341,12 @@ static void estMapaBase(void);
 static void estMapa(void) {
   estMapaBase();
 #if ASS_NOVO && defined(NV_TPK)
-  /* mpv + Nuvio draws: the app's column without Picture sync (mpv's clock is
-   * the frame's own time, no picture delay to cover), "mpv subtitles" just
-   * before Restore defaults (the last cell). */
+  /* mpv + Nuvio draws: the app's column (Picture sync included: the video
+   * plane's delay is the same as with the Samsung player), "mpv subtitles"
+   * just before Restore defaults (the last cell). */
   if (mpvLegApp() && estAlvo != 1) {
     int i, n = 0, temRest = 0;
     for (i = 0; i < estNLinhas; i++) {
-      if (estLinhas[i] == EST_SINC) continue;
       if (estLinhas[i] == EST_RESTAURAR) { temRest = 1; continue; }
       estLinhas[n++] = estLinhas[i];
     }
@@ -1372,7 +1371,7 @@ static void estMapaBase(void) {
 #if ASS_NOVO
 #ifdef NV_TPK
   if (video_mpv_ativo() && !mpvLegApp()) {
-    static const int M[] = { EST_ASS_TAM, 7, EST_ESCALA, EST_MPV_ASS, EST_MPV_LEG, EST_RESTAURAR };
+    static const int M[] = { EST_ASS_TAM, 7, EST_ESCALA, EST_SINC, EST_MPV_ASS, EST_MPV_LEG, EST_RESTAURAR };
     for (i = 0; i < (int)(sizeof M / sizeof M[0]); i++) estLinhas[estNLinhas++] = M[i];
     return;
   }
@@ -1529,6 +1528,7 @@ static void ciclarEstilo(int linha) {
 #ifdef NV_TPK
       if (video_mpv_ativo() && !mpvLegApp()) {
         assperf_restaurar();
+        legimagem_restaurar();
         e->atrasoMs = 0;
         video_mpv_legenda_escala();
         video_mpv_legenda_recarregar();
@@ -2315,7 +2315,13 @@ static int estiloTecla(SDL_Keycode k, int rep) {
 #if ASS_NOVO
     if (t == 4) {   // picture sync: Left/Right 1 ms (held: faster), OK switches normal / busy
       if (ok) sincPesada = !sincPesada;
-      else if (dx) legimagem_ajustar(dx * (!rep ? 1 : ctlRep > 24 ? 10 : ctlRep > 8 ? 5 : 1), sincPesada);
+      else if (dx) {
+        legimagem_ajustar(dx * (!rep ? 1 : ctlRep > 24 ? 10 : ctlRep > 8 ? 5 : 1), sincPesada);
+#ifdef NV_TPK
+        /* mpv draws: the picture delay goes into its sub-delay (with Delay). */
+        if (video_mpv_ativo() && !mpvLegApp()) video_legenda_estilo(player_leg_estilo());
+#endif
+      }
       return 1;
     }
 #endif

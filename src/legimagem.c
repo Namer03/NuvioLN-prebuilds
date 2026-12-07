@@ -90,11 +90,11 @@ static int valor_pesado(void) {
   i = achar(k);
   return i >= 0 ? tipos[i].ms : LI_PESADA_PADRAO;
 }
-int video_mpv_ativo(void);   // video_mpv_tpk.c
+/* mpv engine too (07/12/2026): esplus shows the picture on the TV's video
+ * plane, and mpv only draws an empty placeholder frame for it, so mpv's clock
+ * is not the picture on screen. The plane runs behind the graphics layer by
+ * the same delay as with the Samsung player. */
 int legimagem_ms(void) {
-  /* mpv engine: the subtitle clock is mpv's own frame time, with no picture
-   * delay of the Samsung player to cover (owner 07/12/2026). */
-  if (video_mpv_ativo()) return 0;
   ler();
   return assperf_pesado() ? valor_pesado() : valor_leve();
 }
