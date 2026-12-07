@@ -410,4 +410,5 @@
   0, // windowModeLocal: Opaque + video
   0, // mpvSerialLocal: Off
   0, // mpvSizeCheckLocal: Off
+  0, // mpvProbeLocal: Off
 

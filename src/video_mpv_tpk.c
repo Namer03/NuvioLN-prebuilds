@@ -727,6 +727,7 @@ static void bindNoPrincipal(void) {
   }
   setenv("MPV_ESPLUS_SERIAL", ajustes_mpv_serial() ? "1" : "0", 1);
   setenv("MPV_ESPLUS_SIZECHECK", ajustes_mpv_tamanho() ? "1" : "0", 1);
+  { char pr[4]; snprintf(pr, sizeof pr, "%d", ajustes_mpv_probe()); setenv("MPV_ESPLUS_DECODED", pr, 1); }
   legendaEnv();
 }
 
@@ -860,11 +861,12 @@ static void mAbrir(const char *url, const char *cab) {
   { const char *u = url ? url : "";
     const char *q = strpbrk(u, "?#");
     snprintf(urlLog, sizeof urlLog, "%.*s%s", (int)(q ? (size_t)(q - u) : strlen(u)) > 120 ? 120 : (int)(q ? (size_t)(q - u) : strlen(u)), u, q ? "?..." : ""); }
-  printf("[mpv] open %s | settings: audio %s, cache %s, HDR10 info %s (not built yet), display bind %s, submit lock %s, struct check %s, subtitles %s, ASS mode %d, window %s, %zu header bytes%s%s\n",
+  printf("[mpv] open %s | settings: audio %s, cache %s, HDR10 info %s (not built yet), display bind %s, submit lock %s, struct check %s, frame probe %s, subtitles %s, ASS mode %d, window %s, %zu header bytes%s%s\n",
          urlLog, ajustes_mpv_audio() ? "Passthrough (NOT BUILT YET: stereo)" : "Stereo",
          cache == 0 ? "Small 32/8 MiB" : cache == 1 ? "Medium 64/16 MiB" : "mpv default (150/50)",
          ajustes_mpv_hdr10() ? "On" : "Off", ajustes_mpv_bind_mpv() ? "mpv thread" : "main thread",
          ajustes_mpv_serial() ? "On" : "Off", ajustes_mpv_tamanho() ? "On" : "Off",
+         ajustes_mpv_probe() == 1 ? "Frames + picture" : ajustes_mpv_probe() == 2 ? "Frames, no picture" : "Off",
          assperf_get(AP_ESCALA) == AP_RES_TOTAL ? "Full (as mpvNova)" : "Optimized (soft pass 50 %)", assperf_get(AP_MPVASS),
          mpvJanelaNome(), usado, iniPend ? " start-at-point" : "", ehResume ? " resume" : "");
   fflush(stdout);
