@@ -23,6 +23,7 @@ typedef struct {
   double saida;              // ultimo valor devolvido (para nao andar para tras)
   int    tocando, temAmostra;
   double taxa;               // #202: velocidade (1,5 = 1,5x); 0 = 1x
+  double ultBoa;             // carimbadas: instante da ultima leitura rapida (relogio.c REL_INC_BOA)
 } Relogio;
 
 void   relogio_zerar(Relogio *r);

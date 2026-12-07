@@ -50,9 +50,23 @@ static double offAtual(const Relogio *r) { return r->carimbo ? offCarimbo(r) : m
 /* Carimbadas: a previsao para depois disto alem da ultima leitura. */
 #define REL_TETO_CARIMBO 1.0
 
+/* SLOW READINGS (owner 07/12/2026, .tpk: "early, goes away, comes back" on a
+ * slow pan, with any picture sync). A query of 600 ms has its reading
+ * somewhere in those 600 ms; stamped in the middle it is up to 300 ms off,
+ * and in the median it weighed as much as a 15 ms one. With the TV's query
+ * times (log: avg ~70 ms, tail 600+) the clock wandered enough that the sign
+ * sat on another video frame than the picture ~10-13 % of the time
+ * (tests/relogio_lenta.sh). A reading whose half-query is over
+ * REL_INC_BOA is left out while good ones keep coming (one in the last
+ * REL_BOA_RECENTE s); with none, it counts, as before. */
+#define REL_INC_BOA     0.020
+#define REL_BOA_RECENTE 1.5
+
 void relogio_amostra_carimbo(Relogio *r, double posSeg, double agora, double incerteza, int tocando) {
-  (void)incerteza;   // the median over the window already absorbs it (relogio.h)
   r->carimbo = 1;
+  if (tocando && r->tocando && r->n >= 4 && incerteza > REL_INC_BOA &&
+      agora - r->ultBoa >= 0.0 && agora - r->ultBoa < REL_BOA_RECENTE) return;
+  if (incerteza <= REL_INC_BOA) r->ultBoa = agora;
   if (!tocando) {
     r->tocando = 0; r->n = r->prox = 0;
     r->ultPos = posSeg; r->ultAgora = agora; r->temAmostra = 1;
