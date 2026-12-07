@@ -26,6 +26,7 @@ static const struct { const char *chave; int min, max, padrao; } PESSOA[AP_N] __
   [AP_LIBASS] = { "libass", 0, 1, 1 }, [AP_ASSTAM] = { "asstam", 50, 200, 100 }, [AP_ASSOPAC] = { "assopac", 20, 100, 100 },
   [AP_QUADRO] = { "quadro", 0, 1, 1 },   /* Android's Style row only */
   [AP_MPVASS] = { "mpvass", 0, 2, 1 },  /* the mpv engine's Style row only (.tpk) */
+  [AP_MPVLEG] = { "mpvleg", 0, 1, 0 },  /* the mpv engine's Style row only (.tpk) */
 };
 
 static int val[AP_N] __attribute__((unused));   // read off the .tpk only by the tests
@@ -175,7 +176,7 @@ void assperf_restaurar(void) {
   int i;
   assperf_iniciar();
   pthread_mutex_lock(&trava);
-  for (i = 0; i < AP_N; i++) if (i != AP_LIBASS) __atomic_store_n(&val[i], PESSOA[i].padrao, __ATOMIC_RELAXED);
+  for (i = 0; i < AP_N; i++) if (i != AP_LIBASS && i != AP_MPVLEG) __atomic_store_n(&val[i], PESSOA[i].padrao, __ATOMIC_RELAXED);
   __atomic_store_n(&val[AP_ESCALA], escala_padrao(), __ATOMIC_RELAXED);   /* the TV's default mode */
   gravar();
   pthread_mutex_unlock(&trava);

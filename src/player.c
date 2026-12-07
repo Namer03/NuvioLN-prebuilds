@@ -2361,6 +2361,12 @@ static int prebuscaCabe(const char *url) {
   const Stream *s = stream_item(stream_atual());
   if (mini || ehCanal() || !url || !*url || xtream_url_limitada(url)) return 0;
   if (!pref || !*pref || !strcasecmp(pref, "none")) return 0;
+#if defined(NV_TPK) && ASS_NOVO
+  extern int video_mpv_ativo(void);   // video_mpv_tpk.c
+  /* mpv draws the file's subtitles: no side reading of the MKV (it ran in
+   * parallel for nothing, 07/12/2026 log). "mpv subtitles" = Nuvio keeps it. */
+  if (video_mpv_ativo() && assperf_get(AP_MPVLEG) != 1) return 0;
+#endif
   if (s && strcmp(s->url, url)) s = NULL;     // torrent resolvido: a url e outra
   if (s && s->mp4) return 0;
   return temMkv(url) || (s && (temMkv(s->arquivo) || temMkv(s->descricao) || temMkv(s->rotulo)));

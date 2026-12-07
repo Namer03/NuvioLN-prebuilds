@@ -46,6 +46,7 @@ enum {
   AP_ASSOPAC,      // dialogue opacity, %: 20..100 (100)
   AP_QUADRO,       // Android: 1 = the subtitle clock follows the video frames (quadrorel.h), 0 = position readings only
   AP_MPVASS,       // mpv engine (.tpk): mpvNova's ASS rendering mode, LIBASS_EXPERIMENTAL_EDGES 0 Off / 1 Performance (mpvNova's default) / 2 Ultra
+  AP_MPVLEG,       // mpv engine (.tpk): who draws the subtitles, 0 = mpv (its libass) / 1 = Nuvio (the app's own engine, as with the Samsung player)
   /* Fixed since 02/12/2026 (logs 4-9; no rows, their saved keys are
    * ignored): fast event index, shared images, outline LOD 1/8 px, edge
    * mode 1, every frame Auto, texture atlas (tools/tpk/libass-hybrid/

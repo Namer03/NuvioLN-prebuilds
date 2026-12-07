@@ -236,7 +236,13 @@ int video_mpv_ativo(void);   // video_mpv_tpk.c: mpv draws the embedded subtitle
 #endif
 static int vaiOverlay(const VideoFaixa *f) {
 #ifdef NV_TPK
+  /* mpv draws the file's subtitles itself, unless "mpv subtitles" = Nuvio:
+   * then the app's own engine takes them as with the Samsung player. */
+#if ASS_NOVO
+  if (video_mpv_ativo() && assperf_get(AP_MPVLEG) != 1) return 0;
+#else
   if (video_mpv_ativo()) return 0;
+#endif
 #endif
   return f && (faixasmkv_overlay(f->codec, FX_TEXTO_OVERLAY) || ehPgs(f));
 }
@@ -1257,6 +1263,8 @@ enum { EST_FONTE = 1, EST_COR = 2, EST_RESTAURAR = 9, EST_COR_BORDA = 10,
        /* mpv engine (.tpk, 07/12/2026): mpvNova's ASS rendering mode (assperf
         * AP_MPVASS); the column while mpv plays is video_mpv_* below. */
        EST_MPV_ASS,
+       /* mpv engine: who draws the subtitles, mpv or Nuvio (assperf AP_MPVLEG). */
+       EST_MPV_LEG,
        /* Fixed since 02/12/2026 (owner, logs 4-9), no rows: Edge mode 1,
         * Simplify outlines 1/8, Fast event index, Reuse images, Texture atlas
         * On and Every frame Auto; since logs 13-16 Keep lines, Fast copy
@@ -1279,7 +1287,7 @@ static const char *const EST_ROT[EST_TOTAL] = {
   "Negrito", "Restaurar padrão", "Cor da borda"
 #if ASS_NOVO
   , "libass", "Tamanho", "Opacidade", "Contraste", "Gama", "Resolução das legendas", "Sincronia com a imagem",
-  "Sincronia por quadro", "mpv ASS rendering"
+  "Sincronia por quadro", "mpv ASS rendering", "mpv subtitles"
 #endif
   , "Editar",
   "Tamanho", "Fonte da legenda", "Cor", "Opacidade", "Fundo", "Posição", "Posição da segunda legenda",
@@ -1320,13 +1328,36 @@ static int legendaAtiva(void);
 int  video_mpv_ativo(void);
 void video_mpv_legenda_recarregar(void);
 void video_mpv_legenda_escala(void);
+/* "mpv subtitles" = Nuvio (AP_MPVLEG 1): the app's own engine draws them, as
+ * with the Samsung player, and the column is the app's own plus that row. */
+static int mpvLegApp(void) { return video_mpv_ativo() && assperf_get(AP_MPVLEG) == 1; }
 #endif
 static int estFaixaAss(void) {
   const VideoFaixa *f = legOverlay >= 0 ? video_legenda(legOverlay) : NULL;
   return ehAss(f) || legenda_ass_ativa() || (assrender_ativo() && !assrender_texto_simples());
 }
 #endif
+static void estMapaBase(void);
 static void estMapa(void) {
+  estMapaBase();
+#if ASS_NOVO && defined(NV_TPK)
+  /* mpv + Nuvio draws: the app's column without Picture sync (mpv's clock is
+   * the frame's own time, no picture delay to cover), "mpv subtitles" just
+   * before Restore defaults (the last cell). */
+  if (mpvLegApp() && estAlvo != 1) {
+    int i, n = 0, temRest = 0;
+    for (i = 0; i < estNLinhas; i++) {
+      if (estLinhas[i] == EST_SINC) continue;
+      if (estLinhas[i] == EST_RESTAURAR) { temRest = 1; continue; }
+      estLinhas[n++] = estLinhas[i];
+    }
+    estLinhas[n++] = EST_MPV_LEG;
+    if (temRest) estLinhas[n++] = EST_RESTAURAR;
+    estNLinhas = n;
+  }
+#endif
+}
+static void estMapaBase(void) {
   int i;
   estNLinhas = 0;
   if (!estSegunda()) { estAlvo = 0; estAlvoMexeu = 0; }
@@ -1340,8 +1371,8 @@ static void estMapa(void) {
 
 #if ASS_NOVO
 #ifdef NV_TPK
-  if (video_mpv_ativo()) {
-    static const int M[] = { EST_ASS_TAM, 7, EST_ESCALA, EST_MPV_ASS, EST_RESTAURAR };
+  if (video_mpv_ativo() && !mpvLegApp()) {
+    static const int M[] = { EST_ASS_TAM, 7, EST_ESCALA, EST_MPV_ASS, EST_MPV_LEG, EST_RESTAURAR };
     for (i = 0; i < (int)(sizeof M / sizeof M[0]); i++) estLinhas[estNLinhas++] = M[i];
     return;
   }
@@ -1458,6 +1489,7 @@ static void valorEstilo(int linha, char *dst, size_t tam) {
     case EST_MPV_ASS: { int m = assperf_get(AP_MPVASS);
       snprintf(dst, tam, "%s", m == 2 ? "Ultra" : m == 0 ? "Off" : "Performance");
       break; }
+    case EST_MPV_LEG: snprintf(dst, tam, "%s", assperf_get(AP_MPVLEG) == 1 ? "Nuvio" : "mpv"); break;
     case EST_SINC: { int lv, ps, ag;
       legimagem_valores(&lv, &ps, &ag);
       if (ctl == EST_SINC) snprintf(dst, tam, sincPesada ? "%d / [%d] ms" : "[%d] / %d ms", lv, ps);
@@ -1495,7 +1527,7 @@ static void ciclarEstilo(int linha) {
     case EST_RESTAURAR:
 #if ASS_NOVO
 #ifdef NV_TPK
-      if (video_mpv_ativo()) {
+      if (video_mpv_ativo() && !mpvLegApp()) {
         assperf_restaurar();
         e->atrasoMs = 0;
         video_mpv_legenda_escala();
@@ -1530,6 +1562,13 @@ static void ciclarEstilo(int linha) {
 #endif
       foco[FX_COL_ESTILO] = estPos(EST_MPV_ASS);
       return; }
+    case EST_MPV_LEG:   // mpv <-> Nuvio: the same track again, now drawn by the other one
+      assperf_definir(AP_MPVLEG, assperf_get(AP_MPVLEG) == 1 ? 0 : 1);
+      printf("[legenda] mpv subtitles: %s draws them\n", assperf_get(AP_MPVLEG) == 1 ? "Nuvio" : "mpv");
+      fflush(stdout);
+      escolherLegenda(legendaAtiva());
+      foco[FX_COL_ESTILO] = estPos(EST_MPV_LEG);
+      return;
     case EST_QUADRO:   /* takes effect on the next frame; no reload */
       assperf_definir(AP_QUADRO, !assperf_get(AP_QUADRO));
       foco[FX_COL_ESTILO] = estPos(EST_QUADRO);

@@ -733,14 +733,25 @@ static int criar(void) {
   opcao("background-color", "#00000000");
   opcao("sub-font-provider", "none");
   { char sc[16]; escalaTexto(sc, sizeof sc); opcao("sub-scale", sc); }   // Style > Size
-  if (arte) { opcao("sub-fonts-dir", arte); opcao("osd-fonts-dir", arte); }
+  // The app's font folder (res/fonts, 7 MB: Noto Naskh, the CJK subset, Inter,
+  // Roboto...), as the app's own libass reads it. Was res/art itself: libass
+  // tried ~40 pictures and text files as fonts, once per renderer (07/12/2026
+  // log: a 400 ms stall when the subtitles came on, and no fallback fonts).
+  if (arte) {
+    char fd[512];
+    size_t n = strlen(arte);
+    snprintf(fd, sizeof fd, "%s%s../fonts", arte, n && arte[n - 1] == '/' ? "" : "/");
+    opcao("sub-fonts-dir", fd); opcao("osd-fonts-dir", fd);
+  }
   opcao("osd-level", "0");             // Nuvio draws its own OSD
   opcao("input-default-bindings", "no");
   opcao("input-vo-keyboard", "no");
   opcao("keep-open", "no");
   opcao("idle", "yes");
   opcao("terminal", "no");
-  opcao("msg-level", "all=v");
+  // libass's per-glyph "fontselect" lines (hundreds a second in a busy sign
+  // scene, on the drawing thread) stay out; its info lines stay.
+  opcao("msg-level", "all=v,sub/ass=info");
   opcao("network-timeout", "30");
   opcao("cache", "yes");
   // HTTPS trust (S95C 2026-12-05: every stream failed "certificate is not
