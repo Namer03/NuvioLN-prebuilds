@@ -254,6 +254,7 @@ int assrender_arabe_sem_fonte(const char *txt, const char *estilo,
 #include "mkvfix.h"   // mkvfix_medidas ("[mkvfix] 10s")
 #include "legimagem.h"   // legimagem_viradas ("[ass] 10s timing")
 #endif
+#include "assparado.h"   // paused or the same video frame again
 #if !defined(__EMSCRIPTEN__)
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -6114,14 +6115,13 @@ static long long ass_grade_desde(long long ms) {
 }
 
 /* Render ahead: estado do fio GL. */
-static long long assUltimoAgora = LLONG_MIN;
-static int assParadoN;                // chamadas seguidas com o mesmo `agora`
+static NvAssParado assParado;         // the same `agora` for a while (assparado.h)
 
 int assrender_desenhar(double posSeg, int atrasoMs, float alpha,
                        float x, float y, float w, float h) {
   unsigned generation;
   int i, n = 0, reset, corChave, reenviar, segurar, saltou = 0, quadroNovo = 0;
-  int corAtiva, cr, cg, cb, adiante = 0;
+  int corAtiva, cr, cg, cb, adiante = 0, parado;
   long long agora, pedido;
   AssCpuFrame novo;
   (void)w; (void)h;
@@ -6130,10 +6130,12 @@ int assrender_desenhar(double posSeg, int atrasoMs, float alpha,
   generation = __atomic_load_n(&assGeracao, __ATOMIC_ACQUIRE);
   agora = ass_na_grade((long long)llround(posSeg * 1000.0) + (long long)atrasoMs);
   /* Parado (pausa, buffering, relogio sem amostra nova): o mesmo instante
-   * 3 vezes seguidas. Ai nao se adianta nada: a pausa mostra o quadro exato. */
-  if (agora == assUltimoAgora) { if (assParadoN < 1000) assParadoN++; } else assParadoN = 0;
-  assUltimoAgora = agora;
-  if (ASS_NOVO && assParadoN < 3) {
+   * por mais de 2,5 quadros de tempo real (assparado.h; era "3 vezes
+   * seguidas", e a 120 Hz cada quadro do video se repete ~5 vezes tocando).
+   * Ai nao se adianta nada: a pausa mostra o quadro exato. */
+  { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    parado = nv_ass_parado(&assParado, agora, (double)ts.tv_sec + ts.tv_nsec / 1e9, ass_fps()); }
+  if (ASS_NOVO && !parado) {
     /* Cena pesada por segundo (assperf.c): tocando, cada quadro de UI e um
      * tique de trabalho 0 — uma cena parada que toca conta como leve; pausado, nao. */
     assperf_carga_gl(0.0);
