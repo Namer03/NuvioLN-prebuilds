@@ -187,6 +187,16 @@ int tpk_principal_rodar(void (*fn)(void *), void *arg, int timeoutMs) {
   int r = 0;
   if (!fn) return -1;
   if (iniciada && pthread_equal(pthread_self(), fioPrincipal)) { fn(arg); return 0; }
+  if (!E.thread_safe_call_async) {
+    // NUI host (no own window): NUI's main thread runs the Ecore main loop too,
+    // and libecore is already loaded by the framework.
+    void *ec = dlopen("libecore.so.1", RTLD_NOW | RTLD_NOLOAD);
+    if (!ec) ec = dlopen("libecore.so", RTLD_NOW | RTLD_NOLOAD);
+    if (ec) *(void **)&E.thread_safe_call_async = dlsym(ec, "ecore_main_loop_thread_safe_call_async");
+    printf("[janela] main-thread runner: ecore_main_loop_thread_safe_call_async %s (NUI host)\n",
+           E.thread_safe_call_async ? "found" : "NOT found");
+    fflush(stdout);
+  }
   if (!E.thread_safe_call_async) return -1;
   t = calloc(1, sizeof *t);
   if (!t) return -1;

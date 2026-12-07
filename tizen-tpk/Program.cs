@@ -431,7 +431,31 @@ namespace NuvioTpk
             if (API11_GLVIEW) CriaGlView(); else
 #endif
             CriaGlWindow();
+            PassaJanelaAoMpv();
             IniciaVigia();
+        }
+
+        // mpv engine (src/video_mpv_tpk.c, NuvioTpk60 / NuvioTpk with libmpv.so):
+        // its esplus binds the video plane to the window the Samsung player uses
+        // (DisplayDoVideo): the GLWindow's when PrendeVideoNoGl found it, else the
+        // main window. Without libmpv.so in the package the C side just keeps it.
+        [DllImport("libnuvio.so")] static extern void nv_tpk_mpv_janela(IntPtr win, int w, int h);
+        void PassaJanelaAoMpv()
+        {
+            try
+            {
+                IntPtr w = glEcore;
+                string de = "gl window";
+                if (w == IntPtr.Zero)
+                {
+                    int id = NuiWindow.Instance.GetNativeId();
+                    w = id >= 0 ? ecore_wl2_window_find((uint)id) : IntPtr.Zero;
+                    de = "main window (wl2 id " + id + ")";
+                }
+                nv_tpk_mpv_janela(w, W, H);
+                Janela("mpv: video window = " + de + " 0x" + w.ToString("x") + " " + W + "x" + H);
+            }
+            catch (Exception e) { Janela("mpv: video window not passed " + e.GetType().Name + ": " + e.Message); }
         }
 
 #if NV_API11

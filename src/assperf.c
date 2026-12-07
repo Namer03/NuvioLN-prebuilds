@@ -25,6 +25,7 @@ static const struct { const char *chave; int min, max, padrao; } PESSOA[AP_N] __
   [AP_ESCALA] = { "escala", 0, 8, 7 }, [AP_GAMA] = { "gamma", -20, 20, 0 }, [AP_CONTRASTE] = { "contrast", -30, 20, 0 },
   [AP_LIBASS] = { "libass", 0, 1, 1 }, [AP_ASSTAM] = { "asstam", 50, 200, 100 }, [AP_ASSOPAC] = { "assopac", 20, 100, 100 },
   [AP_QUADRO] = { "quadro", 0, 1, 1 },   /* Android's Style row only */
+  [AP_MPVASS] = { "mpvass", 0, 2, 1 },  /* the mpv engine's Style row only (.tpk) */
 };
 
 static int val[AP_N] __attribute__((unused));   // read off the .tpk only by the tests

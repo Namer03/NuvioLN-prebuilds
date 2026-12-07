@@ -1254,6 +1254,9 @@ enum { EST_FONTE = 1, EST_COR = 2, EST_RESTAURAR = 9, EST_COR_BORDA = 10,
        /* Android (03/12/2026): Frame sync, the subtitle clock follows the
         * video frames (quadrorel.h); Off = position readings, as before. */
        EST_QUADRO,
+       /* mpv engine (.tpk, 07/12/2026): mpvNova's ASS rendering mode (assperf
+        * AP_MPVASS); the column while mpv plays is video_mpv_* below. */
+       EST_MPV_ASS,
        /* Fixed since 02/12/2026 (owner, logs 4-9), no rows: Edge mode 1,
         * Simplify outlines 1/8, Fast event index, Reuse images, Texture atlas
         * On and Every frame Auto; since logs 13-16 Keep lines, Fast copy
@@ -1276,7 +1279,7 @@ static const char *const EST_ROT[EST_TOTAL] = {
   "Negrito", "Restaurar padrão", "Cor da borda"
 #if ASS_NOVO
   , "libass", "Tamanho", "Opacidade", "Contraste", "Gama", "Resolução das legendas", "Sincronia com a imagem",
-  "Sincronia por quadro"
+  "Sincronia por quadro", "mpv ASS rendering"
 #endif
   , "Editar",
   "Tamanho", "Fonte da legenda", "Cor", "Opacidade", "Fundo", "Posição", "Posição da segunda legenda",
@@ -1310,6 +1313,14 @@ static int estLinhas[EST_TOTAL], estNLinhas;
 static int sincPesada;   // Picture sync: 0 = Left/Right edit normal scenes, 1 = busy scenes
 static void escolherLegenda(int i);
 static int legendaAtiva(void);
+#ifdef NV_TPK
+/* video_mpv_tpk.c: while mpv plays it draws the subtitles itself (mpvNova's
+ * libass), so the Style column is only what reaches mpv: Size (sub-scale),
+ * Delay (sub-delay), Render resolution, mpv ASS rendering, Restore. */
+int  video_mpv_ativo(void);
+void video_mpv_legenda_recarregar(void);
+void video_mpv_legenda_escala(void);
+#endif
 static int estFaixaAss(void) {
   const VideoFaixa *f = legOverlay >= 0 ? video_legenda(legOverlay) : NULL;
   return ehAss(f) || legenda_ass_ativa() || (assrender_ativo() && !assrender_texto_simples());
@@ -1328,6 +1339,13 @@ static void estMapa(void) {
   }
 
 #if ASS_NOVO
+#ifdef NV_TPK
+  if (video_mpv_ativo()) {
+    static const int M[] = { EST_ASS_TAM, 7, EST_ESCALA, EST_MPV_ASS, EST_RESTAURAR };
+    for (i = 0; i < (int)(sizeof M / sizeof M[0]); i++) estLinhas[estNLinhas++] = M[i];
+    return;
+  }
+#endif
   if (estFaixaAss()) {
     if (assperf_get(AP_LIBASS)) {
       /* libass's dialogue Size/Opacity, then the engine rows. */
@@ -1437,6 +1455,9 @@ static void valorEstilo(int linha, char *dst, size_t tam) {
       snprintf(dst, tam, "%s", i18n(v == AP_RES_TOTAL ? "Total" : "Otimizada"));
       break; }
     case EST_QUADRO: snprintf(dst, tam, "%s", i18n(assperf_get(AP_QUADRO) ? "Ligado" : "Desligado")); break;
+    case EST_MPV_ASS: { int m = assperf_get(AP_MPVASS);
+      snprintf(dst, tam, "%s", m == 2 ? "Ultra" : m == 0 ? "Off" : "Performance");
+      break; }
     case EST_SINC: { int lv, ps, ag;
       legimagem_valores(&lv, &ps, &ag);
       if (ctl == EST_SINC) snprintf(dst, tam, sincPesada ? "%d / [%d] ms" : "[%d] / %d ms", lv, ps);
@@ -1473,6 +1494,15 @@ static void ciclarEstilo(int linha) {
     case 8: e->negrito = !e->negrito; player_leg_estilo_tocou(PLR_LEG_NEGRITO); break;
     case EST_RESTAURAR:
 #if ASS_NOVO
+#ifdef NV_TPK
+      if (video_mpv_ativo()) {
+        assperf_restaurar();
+        e->atrasoMs = 0;
+        video_mpv_legenda_escala();
+        video_mpv_legenda_recarregar();
+        break;
+      }
+#endif
       if (estFaixaAss() && assperf_get(AP_LIBASS)) {
         assperf_restaurar();
         legimagem_restaurar();
@@ -1487,7 +1517,18 @@ static void ciclarEstilo(int linha) {
     case EST_ESCALA: {   // Optimized <-> Full (owner 03/12/2026: Low and Medium gone)
       int v = assperf_get(AP_ESCALA);
       assperf_definir(AP_ESCALA, v == AP_RES_TOTAL ? AP_RES_ALTO : AP_RES_TOTAL);
+#ifdef NV_TPK
+      if (video_mpv_ativo()) video_mpv_legenda_recarregar();
+#endif
       foco[FX_COL_ESTILO] = estPos(EST_ESCALA);
+      return; }
+    case EST_MPV_ASS: {   // Performance -> Ultra -> Off -> Performance
+      int m = assperf_get(AP_MPVASS);
+      assperf_definir(AP_MPVASS, m == 1 ? 2 : m == 2 ? 0 : 1);
+#ifdef NV_TPK
+      if (video_mpv_ativo()) video_mpv_legenda_recarregar();
+#endif
+      foco[FX_COL_ESTILO] = estPos(EST_MPV_ASS);
       return; }
     case EST_QUADRO:   /* takes effect on the next frame; no reload */
       assperf_definir(AP_QUADRO, !assperf_get(AP_QUADRO));
@@ -1579,7 +1620,11 @@ static void estGravar(int i, int v) {
   }
   switch (i) {
 #if ASS_NOVO
-    case EST_ASS_TAM: assperf_definir(AP_ASSTAM, v); return;
+    case EST_ASS_TAM: assperf_definir(AP_ASSTAM, v);
+#ifdef NV_TPK
+      if (video_mpv_ativo()) video_mpv_legenda_escala();
+#endif
+      return;
     case EST_ASS_OPAC: assperf_definir(AP_ASSOPAC, v); return;
     case EST_CONTRASTE: assperf_definir(AP_CONTRASTE, v - 30); return;
     case EST_GAMA: assperf_definir(AP_GAMA, v); return;

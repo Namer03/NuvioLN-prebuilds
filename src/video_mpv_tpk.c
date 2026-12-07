@@ -30,6 +30,8 @@ void video_mpv_host(void *abrir, void *parar, void *pausar, void *buscar, void *
 { (void)abrir; (void)parar; (void)pausar; (void)buscar; (void)volume; (void)janela; (void)pos; (void)escolher; (void)aspecto; }
 void video_mpv_resumo(char *b, size_t n) { if (b && n) snprintf(b, n, "mpv=none"); }
 void video_mpv_migalha(const char *onde) { (void)onde; }
+void video_mpv_legenda_recarregar(void) {}
+void video_mpv_legenda_escala(void) {}
 #else
 #include <mpv/client.h>
 #include <mpv/render.h>
@@ -46,6 +48,7 @@ void video_mpv_migalha(const char *onde) { (void)onde; }
 #include <sys/syscall.h>
 #include <GLES2/gl2.h>
 #include "ajustes.h"
+#include "assperf.h"
 #include "tpk_egl.h"
 
 void nv_tpk40_etapa(const char *linha);
@@ -68,6 +71,27 @@ static int migalhas = 4;
 // tpk.c, around the straighten pass and the swap of a frame that had an mpv draw.
 void video_mpv_migalha(const char *onde) { if (migalhas > 0 && migalhas < 4) MIGALHA("crumb frame: %s", onde); }
 void gfx_estado_externo(void);
+
+// The window mpv's esplus binds the video plane to (Ecore_Wl2_Window*). Own
+// window host: that window. NUI host (NuvioTpk60 / NuvioTpk since 2026-12-07):
+// Program.cs passes the window the Samsung player binds to (the GLWindow's on
+// API8/9 when found, else the main window) with nv_tpk_mpv_janela. mpv draws in
+// the app's turn with NUI's GL context current (tpk.c), as the app does.
+static void *volatile nuiJanela;
+static volatile int nuiW = 1920, nuiH = 1080;
+__attribute__((visibility("default")))
+void nv_tpk_mpv_janela(void *win, int w, int h) {
+  if (w > 0 && h > 0) { nuiW = w; nuiH = h; }
+  nuiJanela = win;
+  printf("[mpv] video window from the NUI host: %p %dx%d\n", win, nuiW, nuiH);
+  fflush(stdout);
+}
+static void *mpvJanela(void) { return tpk_janela_propria() ? tpk_janela_ptr() : nuiJanela; }
+static void mpvTamanho(int *w, int *h) {
+  if (tpk_janela_propria()) { tpk_janela_tamanho(w, h); return; }
+  *w = nuiW; *h = nuiH;
+}
+static const char *mpvJanelaNome(void) { return tpk_janela_propria() ? "own" : nuiJanela ? "NUI" : "none"; }
 
 enum { EV_PRONTO = 1, EV_TOCANDO = 2, EV_PAUSADO = 3, EV_FIM = 4, EV_ERRO = 5,
        EV_TAMANHO = 6, EV_BUFFER = 7, EV_VELOCIDADE = 8, EV_BUSCOU = 11,
@@ -191,7 +215,7 @@ static mpv_handle *mpv;
 static mpv_render_context *rc;
 static pthread_t fioEventos;
 static atomic_int ativoSessao;     // this session plays on mpv
-static atomic_int posMs, durMsA, tocandoA, pausadoA, temLegenda;
+static atomic_int posMs, durMsA, tocandoA, pausadoA, temLegenda, sidAtual;
 static atomic_int geracao;         // one per open
 static atomic_int quadroNovo;
 static int resPend, resMs, resPausado, iniPend, iniMs, ehResume;
@@ -213,14 +237,14 @@ int video_mpv_legenda_quer(void) { return atomic_load(&ativoSessao) && atomic_lo
 
 // Decided by video_tpk.c at every session open: 1 = this session uses mpv.
 int video_mpv_escolher(int pode) {
-  int quer = pode && ajustes_mpv_motor() && video_mpv_disponivel() && tpk_janela_propria();
+  int quer = pode && ajustes_mpv_motor() && video_mpv_disponivel() && mpvJanela();
   static int ultimo = -1;
   if (quer && !carregar()) quer = 0;
   if (quer != ultimo) {
-    printf("[mpv] engine for this video: %s (setting %s, libmpv %s, own window %s, allowed %d)\n",
+    printf("[mpv] engine for this video: %s (setting %s, libmpv %s, video window %s %p, allowed %d)\n",
            quer ? "mpv" : "Samsung", ajustes_mpv_motor() ? "mpv" : "Samsung",
            video_mpv_disponivel() ? (carregado > 0 ? "loaded" : carregado < 0 ? "FAILED" : "present") : "absent",
-           tpk_janela_propria() ? "yes" : "no", pode);
+           mpvJanelaNome(), mpvJanela(), pode);
     fflush(stdout);
     ultimo = quer;
   }
@@ -385,6 +409,7 @@ static void *eventos(void *arg) {
         } else if (e->reply_userdata == OBS_SID) {
           int tem = p->format == MPV_FORMAT_INT64 && *(int64_t *)p->data > 0;
           atomic_store(&temLegenda, tem);
+          atomic_store(&sidAtual, tem ? (int)*(int64_t *)p->data : 0);
         } else if (e->reply_userdata == OBS_DUR && p->format == MPV_FORMAT_DOUBLE) {
           atomic_store(&durMsA, (int)(*(double *)p->data * 1000));
         }
@@ -616,6 +641,45 @@ void video_mpv_desenhar(void) {
   if (migalhas > 0) migalhas--;
 }
 
+// ---------------------------------------------------------------- subtitles
+// Playback > Subtitles > Style while mpv plays (faixas.c). libmpv carries
+// mpvNova's libass 40dd004 + libass-nv; both values below are read when mpv
+// makes a subtitle renderer (each track load), so a change reloads the track.
+//   Render resolution: Full = libass as mpvNova runs it; Optimized = the
+//     split render, soft pass (blurred borders, glows, drawings) at 50 %
+//     (MPV_NV_ASS_SPLIT, mpv sub/sd_ass.c).
+//   mpv ASS rendering: mpvNova's mode, LIBASS_EXPERIMENTAL_EDGES 1 Performance
+//     (its default) / 2 Ultra / 0 Off (assperf AP_MPVASS).
+static void legendaEnv(void) {
+  char m[4];
+  snprintf(m, sizeof m, "%d", assperf_get(AP_MPVASS));
+  setenv("LIBASS_EXPERIMENTAL_EDGES", m, 1);
+  setenv("MPV_NV_ASS_SPLIT", assperf_get(AP_ESCALA) == AP_RES_TOTAL ? "0" : "1", 1);
+}
+static void escalaTexto(char *b, size_t n) { snprintf(b, n, "%.2f", assperf_get(AP_ASSTAM) / 100.0); }
+// Size row (dialogue size, %) -> mpv's sub-scale, live.
+void video_mpv_legenda_escala(void) {
+  char s[16];
+  if (!mpv) return;
+  escalaTexto(s, sizeof s);
+  prop("sub-scale", s);
+}
+// Render resolution / ASS rendering rows: the same track again, so mpv makes
+// a new renderer that reads the new values.
+void video_mpv_legenda_recarregar(void) {
+  char s[16];
+  int sid = atomic_load(&sidAtual);
+  if (!mpv) return;
+  legendaEnv();
+  printf("[mpv] subtitles: render %s, ASS mode %d; reloading track %d\n",
+         assperf_get(AP_ESCALA) == AP_RES_TOTAL ? "Full" : "Optimized", assperf_get(AP_MPVASS), sid);
+  fflush(stdout);
+  if (sid <= 0) return;
+  prop("sid", "no");
+  snprintf(s, sizeof s, "%d", sid);
+  prop("sid", s);
+}
+
 // ---------------------------------------------------------------- create
 static void bindNoPrincipal(void) {
   // mpv fork nuvio/esplus-khooly (tizen_esplus.c): KhooLy's original unless a
@@ -632,6 +696,7 @@ static void bindNoPrincipal(void) {
   }
   setenv("MPV_ESPLUS_SERIAL", ajustes_mpv_serial() ? "1" : "0", 1);
   setenv("MPV_ESPLUS_SIZECHECK", ajustes_mpv_tamanho() ? "1" : "0", 1);
+  legendaEnv();
 }
 
 static int criar(void) {
@@ -643,12 +708,12 @@ static int criar(void) {
   // S95C: the mpv crashes were in mpv's threads ("core", "vo") with no record:
   // CoreCLR's handler was on top. From here on ours is put back every 2 ms.
   queda_vigia_rapida();
-  tpk_janela_tamanho(&telaW, &telaH);
+  mpvTamanho(&telaW, &telaH);
   bindNoPrincipal();
   etapa("begin mpv-create");
   mpv = M.create();
   if (!mpv) { etapa("fail mpv-create"); return 0; }
-  wid = (int64_t)(intptr_t)tpk_janela_ptr();
+  wid = (int64_t)(intptr_t)mpvJanela();
   M.set_option(mpv, "wid", MPV_FORMAT_INT64, &wid);
   opcao("vo", "libmpv");
   opcao("ao", "esplus");
@@ -658,6 +723,7 @@ static int criar(void) {
   opcao("hr-seek", "no");
   opcao("background-color", "#00000000");
   opcao("sub-font-provider", "none");
+  { char sc[16]; escalaTexto(sc, sizeof sc); opcao("sub-scale", sc); }   // Style > Size
   if (arte) { opcao("sub-fonts-dir", arte); opcao("osd-fonts-dir", arte); }
   opcao("osd-level", "0");             // Nuvio draws its own OSD
   opcao("input-default-bindings", "no");
@@ -686,7 +752,7 @@ static int criar(void) {
   if (M.request_log_messages) M.request_log_messages(mpv, "v");
   { int r = M.initialize(mpv);
     etapa("%s mpv-initialize -> %d (tid %lu, wid %p, window %dx%d)", r >= 0 ? "ok" : "fail", r, fio(),
-          tpk_janela_ptr(), telaW, telaH);
+          mpvJanela(), telaW, telaH);
     if (r < 0) { M.terminate_destroy(mpv); mpv = NULL; return 0; } }
   if (!criarRender()) { M.terminate_destroy(mpv); mpv = NULL; return 0; }
   M.observe_property(mpv, OBS_PAUSE, "pause", MPV_FORMAT_FLAG);
@@ -752,12 +818,13 @@ static void mAbrir(const char *url, const char *cab) {
   { const char *u = url ? url : "";
     const char *q = strpbrk(u, "?#");
     snprintf(urlLog, sizeof urlLog, "%.*s%s", (int)(q ? (size_t)(q - u) : strlen(u)) > 120 ? 120 : (int)(q ? (size_t)(q - u) : strlen(u)), u, q ? "?..." : ""); }
-  printf("[mpv] open %s | settings: audio %s, cache %s, HDR10 info %s (not built yet), display bind %s, submit lock %s, struct check %s, window %s, %zu header bytes%s%s\n",
+  printf("[mpv] open %s | settings: audio %s, cache %s, HDR10 info %s (not built yet), display bind %s, submit lock %s, struct check %s, subtitles %s, ASS mode %d, window %s, %zu header bytes%s%s\n",
          urlLog, ajustes_mpv_audio() ? "Passthrough (NOT BUILT YET: stereo)" : "Stereo",
          cache == 0 ? "Small 32/8 MiB" : cache == 1 ? "Medium 64/16 MiB" : "mpv default (150/50)",
          ajustes_mpv_hdr10() ? "On" : "Off", ajustes_mpv_bind_mpv() ? "mpv thread" : "main thread",
          ajustes_mpv_serial() ? "On" : "Off", ajustes_mpv_tamanho() ? "On" : "Off",
-         tpk_janela_propria() ? "own" : "?", usado, iniPend ? " start-at-point" : "", ehResume ? " resume" : "");
+         assperf_get(AP_ESCALA) == AP_RES_TOTAL ? "Full (as mpvNova)" : "Optimized (soft pass 50 %)", assperf_get(AP_MPVASS),
+         mpvJanelaNome(), usado, iniPend ? " start-at-point" : "", ehResume ? " resume" : "");
   fflush(stdout);
   abriuEmMs = (unsigned)(agoraNs() / 1000000LL);
   bindNoPrincipal();
