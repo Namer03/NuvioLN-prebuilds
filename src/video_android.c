@@ -64,6 +64,7 @@
 #include "mkvass.h"
 #include "seekvelho.h"
 #include "quadrorel.h"
+#include "quadrotela.h"
 #include "assperf.h"
 #include "telalead.h"
 #include <SDL2/SDL.h>
@@ -712,6 +713,8 @@ static struct { int n; } leituras;   // nativePos/nativeRelogio desde o ultimo [
 // Frame clock (quadrorel.h), under travaAmostra: when the last frame time was
 // taken, and counts for the "[ass] subtitle clock" line every 10 s.
 static struct { double ult; unsigned quadros, posicoes, longe, longeSeguidos; int avisou; unsigned sessao; } quadroRel;
+// The frames themselves (quadrotela.h), same lock: which one is on screen.
+static NvQuadroTela quadroTela;
 static double monoAgora(void) {
   struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
   return (double)ts.tv_sec + ts.tv_nsec / 1e9;
@@ -1035,6 +1038,7 @@ JNIEXPORT void JNICALL Java_space_nuvio_nativelegacy_NvPlayer_nativeQuadro(JNIEn
     pthread_mutex_lock(&travaAmostra);
     if (quadroRel.sessao != sessao) {
       quadroRel.sessao = sessao; quadroRel.avisou = 0; quadroRel.longeSeguidos = 0; quadroRel.ult = 0;
+      nv_qtela_zerar(&quadroTela);
     }
     if (!perto) {
       quadroRel.longe++;
@@ -1058,9 +1062,34 @@ JNIEXPORT void JNICALL Java_space_nuvio_nativelegacy_NvPlayer_nativeQuadro(JNIEn
     amostra.seq = ++amostraSeq ? amostraSeq : ++amostraSeq;
     quadroRel.ult = agora;
     quadroRel.quadros++;
+    nv_qtela_por(&quadroTela, pts, releaseNs / 1e9);
     pthread_mutex_unlock(&travaAmostra);
   }
   pthread_mutex_unlock(&travaRetomada);
+}
+
+// Subtitles locked to the picture (quadrotela.h, video.h). Only while frame
+// times flow for this session and Style > Frame sync is on; else the smooth
+// clock, as before. GL thread.
+int video_quadro_na_tela(double quando, double *pts) {
+  int ok = 0;
+  if (!assperf_get(AP_QUADRO)) return 0;
+  pthread_mutex_lock(&travaAmostra);
+  if (quadroRel.sessao == sessao && nv_quadro_fluindo(quadroRel.ult, monoAgora()))
+    ok = nv_qtela_na_tela(&quadroTela, quando, pts);
+  pthread_mutex_unlock(&travaAmostra);
+  return ok;
+}
+// libass frame grid (assrender_definir_fps): the MKV header's DefaultDuration
+// (exact), else the frames' own pts step. GL thread.
+static double fpsDoContentor(void);
+double video_fps_legenda(void) {
+  double fps = fpsDoContentor();
+  if (fps > 1.0) return fps;
+  pthread_mutex_lock(&travaAmostra);
+  fps = quadroRel.sessao == sessao ? nv_qtela_fps(&quadroTela) : 0.0;
+  pthread_mutex_unlock(&travaAmostra);
+  return fps;
 }
 
 // ESTATISTICAS AO VIVO (video.h, VideoStats): o Kotlin manda 1x/s, do fio
@@ -3003,6 +3032,17 @@ int  video_mkv_sondado(void) {
   return 1;
 }
 void video_sondar_mkv_agora(void) { if (mkvEstado == 1) mkvSondarJa = 1; }
+// The video track's DefaultDuration as fps (video_fps_legenda); 0 = none yet.
+static double fpsDoContentor(void) {
+  double fps = 0;
+  int i;
+  if (!urlAtual[0] || mkvNaoMkv) return 0;
+  pthread_mutex_lock(&travaFaixasMkv);
+  for (i = 0; i < mkvN; i++)
+    if (mkvFx[i].tipo == 1) { if (mkvFx[i].quadroNs > 0) fps = 1e9 / (double)mkvFx[i].quadroNs; break; }
+  pthread_mutex_unlock(&travaFaixasMkv);
+  return fps;
+}
 // Match frame rate (NvPlayer.taxaPendente): Media3 never fills Format.frameRate
 // for MKV, so the player asks for the video track's DefaultDuration that this
 // probe read. >0 fps; 0 still probing; -1 none (not MKV, or no DefaultDuration).
@@ -3033,6 +3073,7 @@ JNIEXPORT jfloat JNICALL Java_space_nuvio_nativelegacy_NvPlayer_nativeFpsContent
   return -1.0f;
 }
 void video_sondar_mkv_agora(void) {}
+static double fpsDoContentor(void) { return 0; }
 #endif
 // Ver video.h (relogio da legenda). Incerteza: a chamada JNI e sincrona.
 int video_pos_amostra(double *pos, double *carimbo, double *incerteza, unsigned *seq) {

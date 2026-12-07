@@ -586,7 +586,15 @@ static double posLegenda(void) {
   { double agora = monoSeg();
     telalead_leitura(agora);
     if (relLeg.carimbo && relLeg.tocando && assperf_get(AP_QUADRO)) agora += telalead_s();
-    v = relogio_ler(&relLeg, agora); }
+    v = relogio_ler(&relLeg, agora);
+    /* Locked to the picture (quadrotela.h, owner 07/12/2026, S21 slow pan:
+     * "early, goes away, comes back"): the time of the video frame that is on
+     * screen when ours is, not the smooth clock between two frames. A frame
+     * far from the clock (should not happen) is ignored. */
+    if (relLeg.carimbo && relLeg.tocando) {
+      double q;
+      if (video_quadro_na_tela(agora, &q) && fabs(q - v) < 0.5) v = q;
+    } }
 #else
   v = relogio_ler(&relLeg, monoSeg());
 #endif
@@ -7162,6 +7170,12 @@ static void desenharLegendaPrincipal(float *topoPilha){
                              assrender_texto_simples() ? 1920 : video_largura(),
                              assrender_texto_simples() ? 1080 : video_altura(),
                              assrender_texto_simples() ? 1.0 : escalaFonteAss());
+#if defined(NV_ANDROID) || defined(NV_WEBOS)
+    /* Frame grid (assrender.c) on Android and webOS too (owner 07/12/2026):
+     * without it libass got a new time every screen refresh and moved signs
+     * between video frames, and rendered 60-120 times a second instead of 24. */
+    assrender_definir_fps(video_fps_legenda());
+#endif
 #ifdef NV_TPK
     assrender_definir_fps(legimagem_fps());   // frame grid (assrender.c)
     { int mz, fx, hdr;   // YCbCr matrix of styled ASS (assrender.c)

@@ -259,6 +259,15 @@ int    video_rede_lenta(void);   // !=0: download below the declared bitrate or 
 // Subtitle clock (same contract as the .tpk's, above): each Media3 position
 // stamped when it reaches C; 40 ms apart while libass draws.
 int    video_pos_amostra(double *pos, double *carimbo, double *incerteza, unsigned *seq);
+// Subtitles locked to the picture (quadrotela.h): the time of the video frame
+// on screen at `quando` (monotonic s). 1 = known (frame sync on, frames flowing).
+int    video_quadro_na_tela(double quando, double *pts);
+#endif
+#if defined(NV_ANDROID) || defined(NV_WEBOS)
+// Video frame rate for the libass frame grid (assrender_definir_fps), as the
+// .tpk's legimagem_fps: the MKV header, on Android else measured from the
+// frames. 0 = unknown.
+double video_fps_legenda(void);
 #endif
 int    video_ativo(void);    // 1 assim que ha mediaId — e o que abre o furo
 int    video_falhou(void);   // 1 depois de um errorText real na fonte atual

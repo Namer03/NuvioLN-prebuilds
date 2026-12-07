@@ -2685,6 +2685,14 @@ static void audioMkvConvertido(void) {
   pthread_mutex_unlock(&audioMkvLock);
 }
 
+#ifdef NV_WEBOS
+// The playing MKV's frame rate (video track DefaultDuration), for the libass
+// frame grid (player.c, assrender_definir_fps), as the .tpk's legimagem_fps.
+// The TV's videoInfo frameRate is an integer (23 for 23.976): not usable.
+static double fpsMkv;   // lerMkv writes, the GL thread reads: __atomic
+double video_fps_legenda(void) { double v; __atomic_load(&fpsMkv, &v, __ATOMIC_RELAXED); return v; }
+#endif
+
 static void *lerMkv(void *arg) {
   MkvFaixa fx[MKV_MAX_FAIXAS];
   MkvCap   caps[MKV_MAX_CAPS];
@@ -2781,6 +2789,12 @@ static void *lerMkv(void *arg) {
     for (j = 0; j < n; j++) {
       if (fx[j].tipo == 1 && !achouVideo) {
         achouVideo = 1;
+#ifdef NV_WEBOS
+        if (!strcmp(url, urlAtual)) {   // libass frame grid (video_fps_legenda)
+          double q = fx[j].quadroNs > 0 ? 1e9 / (double)fx[j].quadroNs : 0.0;
+          __atomic_store(&fpsMkv, &q, __ATOMIC_RELAXED);
+        }
+#endif
         dvMkvEl = fx[j].dvEl; dvMkvBl = fx[j].dvBl; dvMkvRpu = fx[j].dvRpu;
         dvMkvPerfil = fx[j].dvPerfil;
         if (fx[j].dvPerfil)
@@ -3376,6 +3390,9 @@ static int tocarFonte(const char *url, int modoTrailer) {
   // O mesmo para a lista de capitulos (barra/fileira/intro): um arquivo sem
   // capitulos depois de um com nao herda as marcas do anterior.
   capmkv_zerar();
+#ifdef NV_WEBOS
+  { double z = 0.0; __atomic_store(&fpsMkv, &z, __ATOMIC_RELAXED); }   // new file: its own frame rate
+#endif
   snprintf(urlAtual, sizeof urlAtual, "%s", url ? url : "");
   int r = tocarInterno(url, 1);   // brings LS2 up before the edidType question
   edidPedir();
