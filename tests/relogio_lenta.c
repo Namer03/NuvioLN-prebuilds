@@ -25,7 +25,7 @@ static int posTv(double V, int modo, double fps) {
 static double relog[NV], verd[NV];
 
 /* novo: the query time reaches the clock (slow reads left out); 0 = as before */
-static void rodar(int modo, int perfil, int novo, int *melhorErros, int *melhorC, int *viradas) {
+static void rodar(int modo, int perfil, int novo, int *melhorErros, int *melhorC, int *viradas)   /* viradas = judder hitches at the best sync */ {
   const double fps = 24000.0 / 1001.0, T = 1.0 / 60.0;
   Relogio r; double tPoll = 0.0;
   int v, c;
@@ -43,13 +43,20 @@ static void rodar(int modo, int perfil, int novo, int *melhorErros, int *melhorC
   }
   *melhorErros = NV; *melhorC = 0; *viradas = 0;
   for (c = -80; c <= 80; c++) {
-    int e = 0, vir = 0, antes = 0;
+    int e = 0, vir = 0, segura = 0;
+    double sinalAnt = -1;
     for (v = 600; v < NV; v++) {
       long long ms = llround((relog[v] - c / 1000.0) * 1000.0);
       double sinal = floor((double)ms * fps / 1000.0 + 0.02);
       double tela = floor(verd[v] * fps + 1e-9);
       int errado = sinal != tela;
-      e += errado; if (errado != antes) vir++; antes = errado;
+      e += errado;
+      /* judder: the sign held 1 or 4+ refreshes, or a frame skipped or repeated back */
+      if (sinalAnt >= 0) {
+        if (sinal == sinalAnt) segura++;
+        else { if (sinal - sinalAnt != 1 || segura + 1 < 2 || segura + 1 > 3) vir++; segura = 0; }
+      }
+      sinalAnt = sinal;
     }
     if (e < *melhorErros) { *melhorErros = e; *melhorC = c; *viradas = vir; }
   }
@@ -59,13 +66,14 @@ int main(void) {
   static const char *modos[] = { "continuous", "per video frame", "per audio frame" };
   int m, falhas = 0;
   for (m = 0; m < 3; m++) {
-    int e, c, vir, e2, c2, vir2, ef, cf, virf;
-    rodar(m, 1, 0, &e, &c, &vir);
-    rodar(m, 1, 1, &e2, &c2, &vir2);
-    rodar(m, 0, 1, &ef, &cf, &virf);   /* fast reads: the floor */
-    printf("%-16s TV-like reads: sign on another frame %4d/3000 -> %4d (fast reads %d)\n", modos[m], e, e2, ef);
-    if (!(e2 * 3 < e * 2)) { printf("FAILED: %s: slow reads still move the clock\n", modos[m]); falhas++; }
-    if (e2 > ef * 2) { printf("FAILED: %s: far from the fast-read floor\n", modos[m]); falhas++; }
+    int e, c, h, e2, c2, h2, ef, cf, hf;
+    rodar(m, 1, 0, &e, &c, &h);
+    rodar(m, 1, 1, &e2, &c2, &h2);
+    rodar(m, 0, 1, &ef, &cf, &hf);   /* fast reads */
+    printf("%-16s TV-like reads: judder hitches in 50 s %3d -> %3d (fast reads %d); sign on another frame %4d/3000 -> %4d\n",
+           modos[m], h, h2, hf, e, e2);
+    if (!(h2 * 4 < h)) { printf("FAILED: %s: the sign's rhythm is still uneven\n", modos[m]); falhas++; }
+    if (e2 > e) { printf("FAILED: %s: further off the picture than before\n", modos[m]); falhas++; }
   }
   if (falhas) { printf("relogio_lenta: FAILED\n"); return 1; }
   printf("relogio_lenta: ok\n");

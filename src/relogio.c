@@ -45,6 +45,33 @@ static double offCarimbo(const Relogio *r) {
 
 static double offAtual(const Relogio *r) { return r->carimbo ? offCarimbo(r) : maxOff(r); }
 
+/* SMOOTH OVER EXACT (owner 07/12/2026, .tpk: "now that every frame renders,
+ * the judder is what's left; I'd rather have smoothness, picture sync fixes
+ * the offset"). The median of the readings moves in steps of a few ms each
+ * time the window turns over. On the frame grid each step can move a sign
+ * change to the neighbouring screen refresh: the 3:2 rhythm breaks (a frame
+ * held 1 or 4 refreshes) although the picture's does not. Now the offset the
+ * clock uses drifts toward the median at most REL_SUAVE_SLEW s per s, so the
+ * rhythm stays even; it snaps with few readings (start, after a jump: the
+ * history was reset) or when the median is REL_SUAVE_SALTO away. */
+#define REL_SUAVE_SLEW  0.004
+#define REL_SUAVE_SALTO 0.060
+#define REL_SUAVE_MIN   8
+static double offSuave(Relogio *r, double agora) {
+  double alvo = offCarimbo(r);
+  if (!r->suaveOk || r->n < REL_SUAVE_MIN || agora < r->suaveT ||
+      fabs(alvo - r->offSuave) > REL_SUAVE_SALTO) {
+    r->offSuave = alvo;
+  } else {
+    double p = (agora - r->suaveT) * REL_SUAVE_SLEW;
+    if (alvo > r->offSuave + p) r->offSuave += p;
+    else if (alvo < r->offSuave - p) r->offSuave -= p;
+    else r->offSuave = alvo;
+  }
+  r->suaveOk = 1; r->suaveT = agora;
+  return r->offSuave;
+}
+
 /* Parada sem pausa: a posicao nao andou e o carimbo andou isto. */
 #define REL_PARADO 0.25
 /* Carimbadas: a previsao para depois disto alem da ultima leitura. */
@@ -125,7 +152,8 @@ double relogio_ler(Relogio *r, double agora) {
   double v;
   if (!r->temAmostra) return 0.0;
   if (!r->tocando || !r->n) { r->saida = r->ultPos; return r->ultPos; }
-  v = agora * taxaDe(r) + offAtual(r);
+  if (r->carimbo) v = agora * taxaDe(r) + offSuave(r, agora);
+  else v = agora * taxaDe(r) + offAtual(r);
   // O teto e em tempo de RELOGIO: a 2x, 350 ms de relogio sao 700 ms de video.
   // Carimbadas: a leitura e de quando foi tirada (pode ter 600 ms ao chegar);
   // o teto conta do carimbo dela.
