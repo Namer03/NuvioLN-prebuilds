@@ -269,14 +269,21 @@ static int prop(const char *k, const char *v) {
 // subtitles are drawn on; mpv's own clock follows its placeholder frame, not
 // that picture (S95C 07/12/2026: "not synced at all" without it). Any thread.
 static atomic_int atrasoUlt;   // the last Delay the app sent (ms)
+/* mpv draws the video (mpv video output = mpv draws, SDR): picture and
+ * subtitles leave in the same GL frame, so no Picture sync. Set from
+ * video-params/pixelformat (esplus-gl) at every video reconfig. */
+static atomic_int mpvDesenha;
+int video_mpv_gl(void) { return atomic_load(&ativoSessao) && atomic_load(&mpvDesenha); }
 static void subAtraso(void) {
   char s[32];
   int leve = 0, pesada = 0, ag = 0, a = atomic_load(&atrasoUlt);
   if (!mpv) return;
   legimagem_valores(&leve, &pesada, &ag);
+  if (atomic_load(&mpvDesenha)) leve = 0;
   snprintf(s, sizeof s, "%.3f", (a + leve) / 1000.0);
   prop("sub-delay", s);
-  printf("[mpv] sub-delay %s s (Delay %d ms + Picture sync %d ms)\n", s, a, leve);
+  printf("[mpv] sub-delay %s s (Delay %d ms + Picture sync %d ms%s)\n", s, a, leve,
+         atomic_load(&mpvDesenha) ? ", none: mpv draws the video" : "");
 }
 static void cmd(const char *a, const char *b, const char *c, const char *d) {
   const char *args[] = { a, b, c, d, NULL };
@@ -386,6 +393,17 @@ static void *eventos(void *arg) {
         subAtraso();   // Picture sync from the start, not only after a Style change
         if (!prontoEnviado) { prontoEnviado = 1; nv_tpk_video_evento(EV_PRONTO, (int)(d * 1000), 0); }
         if (iniPend) { iniPend = 0; nv_tpk_video_evento(EV_INICIO, iniMs, 0); }
+        break;
+      }
+      case MPV_EVENT_VIDEO_RECONFIG: {
+        char *pf = M.get_property_string(mpv, "video-params/pixelformat");
+        int gl = pf && !strcmp(pf, "esplus-gl");
+        if (gl != atomic_load(&mpvDesenha)) {
+          atomic_store(&mpvDesenha, gl);
+          printf("[mpv] video drawn by %s\n", gl ? "mpv (the TV decodes)" : "the TV's video plane");
+          subAtraso();
+        }
+        if (pf) M.free(pf);
         break;
       }
       case MPV_EVENT_PLAYBACK_RESTART:
@@ -728,6 +746,8 @@ static void bindNoPrincipal(void) {
   setenv("MPV_ESPLUS_SERIAL", ajustes_mpv_serial() ? "1" : "0", 1);
   setenv("MPV_ESPLUS_SIZECHECK", ajustes_mpv_tamanho() ? "1" : "0", 1);
   { char pr[4]; snprintf(pr, sizeof pr, "%d", ajustes_mpv_probe()); setenv("MPV_ESPLUS_DECODED", pr, 1); }
+  setenv("MPV_ESPLUS_VIDEO", ajustes_mpv_video_gl() ? "gl" : "plane", 1);
+  setenv("MPV_ESPLUS_GLBUF", ajustes_mpv_glbuf() == 1 ? "copy" : ajustes_mpv_glbuf() == 2 ? "scale" : "ref", 1);
   legendaEnv();
 }
 
@@ -852,6 +872,16 @@ static void mAbrir(const char *url, const char *cab) {
   prop("mute", ehResume ? "yes" : "no");
   prop("pause", "no");
   prop("sid", "no");   // the app picks the subtitle (video_escolher_legenda)
+  if (ajustes_mpv_video_gl()) {
+    /* mpv draws the video: the cheapest GL path on a TV GPU (one bilinear
+     * pass from the TV's frame, no dither/deband/linear-light passes). */
+    static const char *const leve[][2] = {
+      { "scale", "bilinear" }, { "dscale", "bilinear" }, { "cscale", "bilinear" },
+      { "dither-depth", "no" }, { "deband", "no" }, { "correct-downscaling", "no" },
+      { "linear-downscaling", "no" }, { "sigmoid-upscaling", "no" }, { "hdr-compute-peak", "no" },
+    };
+    for (size_t i = 0; i < sizeof leve / sizeof leve[0]; i++) prop(leve[i][0], leve[i][1]);
+  }
   {
     char inicio[32] = "none";
     int ms = ehResume ? resMs : iniPend ? iniMs : 0;
@@ -861,12 +891,13 @@ static void mAbrir(const char *url, const char *cab) {
   { const char *u = url ? url : "";
     const char *q = strpbrk(u, "?#");
     snprintf(urlLog, sizeof urlLog, "%.*s%s", (int)(q ? (size_t)(q - u) : strlen(u)) > 120 ? 120 : (int)(q ? (size_t)(q - u) : strlen(u)), u, q ? "?..." : ""); }
-  printf("[mpv] open %s | settings: audio %s, cache %s, HDR10 info %s (not built yet), display bind %s, submit lock %s, struct check %s, frame probe %s, subtitles %s, ASS mode %d, window %s, %zu header bytes%s%s\n",
+  printf("[mpv] open %s | settings: audio %s, cache %s, HDR10 info %s (not built yet), display bind %s, submit lock %s, struct check %s, frame probe %s, video %s, subtitles %s, ASS mode %d, window %s, %zu header bytes%s%s\n",
          urlLog, ajustes_mpv_audio() ? "Passthrough (NOT BUILT YET: stereo)" : "Stereo",
          cache == 0 ? "Small 32/8 MiB" : cache == 1 ? "Medium 64/16 MiB" : "mpv default (150/50)",
          ajustes_mpv_hdr10() ? "On" : "Off", ajustes_mpv_bind_mpv() ? "mpv thread" : "main thread",
          ajustes_mpv_serial() ? "On" : "Off", ajustes_mpv_tamanho() ? "On" : "Off",
          ajustes_mpv_probe() == 1 ? "Frames + picture" : ajustes_mpv_probe() == 2 ? "Frames, no picture" : "Off",
+         !ajustes_mpv_video_gl() ? "TV video plane" : ajustes_mpv_glbuf() == 1 ? "mpv draws (TV copies)" : ajustes_mpv_glbuf() == 2 ? "mpv draws (TV scales)" : "mpv draws (TV's own buffers)",
          assperf_get(AP_ESCALA) == AP_RES_TOTAL ? "Full (as mpvNova)" : "Optimized (soft pass 50 %)", assperf_get(AP_MPVASS),
          mpvJanelaNome(), usado, iniPend ? " start-at-point" : "", ehResume ? " resume" : "");
   fflush(stdout);

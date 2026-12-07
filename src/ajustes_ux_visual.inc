@@ -202,7 +202,7 @@ static const char *ajVisualIcone(int op) {
     case AJ_SEEKR_FITA: return "aj_film";
     case AJ_SEEKR_AJUSTE: return "aj_film";
     case AJ_MINI_QUALIDADE: case AJ_MINI_DECODER: return "aj_film";
-    case AJ_MPV_MOTOR: case AJ_MPV_AUDIO: case AJ_MPV_CACHE: case AJ_MPV_HDR10: case AJ_MPV_BIND: case AJ_JANELA_MODO: case AJ_MPV_SERIAL: case AJ_MPV_TAMANHO: case AJ_MPV_PROBE: return "aj_film";
+    case AJ_MPV_MOTOR: case AJ_MPV_AUDIO: case AJ_MPV_CACHE: case AJ_MPV_HDR10: case AJ_MPV_BIND: case AJ_JANELA_MODO: case AJ_MPV_SERIAL: case AJ_MPV_TAMANHO: case AJ_MPV_PROBE: case AJ_MPV_VIDEO: case AJ_MPV_GLBUF: return "aj_film";
     case AJ_IDIOMA: return "aj_languages";
     case AJ_AUD_LINGUA: case AJ_AUD_LINGUA2: return "aj_audio-lines";
     case AJ_LEG_MOSTRAR: case AJ_LEG_LINGUA: case AJ_LEG_LINGUA2: case AJ_LEG_FORCADA: return "aj_captions";

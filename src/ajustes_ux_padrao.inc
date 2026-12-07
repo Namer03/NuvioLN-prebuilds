@@ -411,4 +411,6 @@
   0, // mpvSerialLocal: Off
   0, // mpvSizeCheckLocal: Off
   0, // mpvProbeLocal: Off
+  0, // mpvVideoLocal: TV video plane
+  0, // mpvFrameBufLocal: TV's own buffers (REFERENCE)
 

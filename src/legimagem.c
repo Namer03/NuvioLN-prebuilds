@@ -94,8 +94,12 @@ static int valor_pesado(void) {
  * plane, and mpv only draws an empty placeholder frame for it, so mpv's clock
  * is not the picture on screen. The plane runs behind the graphics layer by
  * the same delay as with the Samsung player. */
+/* mpv draws the video itself (mpv video output = mpv draws): the picture is
+ * on the graphics layer too, no plane delay. */
+int video_mpv_gl(void) __attribute__((weak));
 int legimagem_ms(void) {
   ler();
+  if (video_mpv_gl && video_mpv_gl()) return 0;
   return assperf_pesado() ? valor_pesado() : valor_leve();
 }
 /* GLIDE (owner 02/12/2026, Kaguya "judders a little"): the busy flag switches
