@@ -2404,6 +2404,13 @@ int main(int argc, char **argv) {
     if (playerClockUi == playerUi) sourceLoadingVsyncFailed = 0;
     else if (sourceLoadingVsyncFailed) playerClockUi = playerUi;
 #endif
+#if defined(NV_ANDROID) && ASS_NOVO
+    /* Pinned present (telalead.h, owner 07/12/2026 S21): frames that carry a
+     * present time are vsync-paced, one per refresh, not the 16 ms sleep with
+     * vsync off (that drifted against the screen and put a subtitle frame on
+     * the refresh before or after its video frame). */
+    if (playerClockUi && telalead_fixado()) playerClockUi = 0;
+#endif
     if (playerClockUi != playerUiPrevious) {
 #if !defined(__APPLE__) && !defined(__EMSCRIPTEN__)
       if (SDL_GL_SetSwapInterval(playerClockUi ? 0 : 1) != 0) {
@@ -2447,6 +2454,9 @@ int main(int argc, char **argv) {
     ultimoFuro = gfx_furo_assin;
 #endif
     }
+#if defined(NV_ANDROID) && ASS_NOVO
+    telalead_fim_quadro();   // the next frame picks its own present time
+#endif
 #ifdef NV_ANDROID
     android_quadro();   // todo quadro apresentado, de qualquer tela (vigia #266)
 #endif

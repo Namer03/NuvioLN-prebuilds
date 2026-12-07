@@ -1080,6 +1080,20 @@ int video_quadro_na_tela(double quando, double *pts) {
   pthread_mutex_unlock(&travaAmostra);
   return ok;
 }
+// Pinned present (quadrotela.h, telalead.c). GL thread.
+int video_quadro_alvo(double desde, double periodo, double *alvo, double *pts) {
+  int ok = 0;
+  double p0, r0;
+  if (!assperf_get(AP_QUADRO)) return 0;
+  pthread_mutex_lock(&travaAmostra);
+  if (quadroRel.sessao == sessao && nv_quadro_fluindo(quadroRel.ult, monoAgora()) &&
+      nv_qtela_ultimo(&quadroTela, &p0, &r0) && nv_qtela_na_grade(&quadroTela, periodo)) {
+    *alvo = nv_pin_alvo(r0, desde, periodo);
+    ok = *alvo - desde < 0.1 && nv_qtela_no_alvo(&quadroTela, *alvo, periodo, pts);
+  }
+  pthread_mutex_unlock(&travaAmostra);
+  return ok;
+}
 // libass frame grid (assrender_definir_fps): the MKV header's DefaultDuration
 // (exact), else the frames' own pts step. GL thread.
 static double fpsDoContentor(void);
@@ -1744,6 +1758,10 @@ static void relogioRapido(void) {
                q, p, l, assperf_get(AP_QUADRO) ? "on" : "off",
                assperf_get(AP_QUADRO) && !q ? " (no frame times: tunneling or this TV; position readings)" : "",
                telalead_s() * 1000.0, est > 0 ? "measured" : est < 0 ? "TV can't report" : "not started", na); }
+      { unsigned pq, pt; double lead, per; int pe;
+        telalead_pin_relatorio(&pq, &pt, &lead, &per, &pe);
+        printf("[ass] pinned present 10s: %s; %u frame(s) pinned, %u late for their vsync; lead %.0f ms, vsync %.2f ms\n",
+               pe > 0 ? "on" : pe < 0 ? "not on this TV" : "not started", pq, pt, lead, per); }
       fflush(stdout);
     } }
   if (quer == enviado || !mEscolher) return;

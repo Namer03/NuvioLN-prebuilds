@@ -79,5 +79,13 @@ void   telalead_esquecer(void);          // back in front: the surface may be ne
 double telalead_s(void);                 // current look-ahead, s
 // For the log: 1 = the TV reports shown times, 0 = not (yet), -1 = it can't.
 int    telalead_estado(int *amostras);
+/* PINNED PRESENT (quadrotela.h, 07/12/2026). While drawing: this frame's
+ * present time on the video's vsync grid and the video frame on screen then
+ * (1 = pinned; the same answer for the whole frame). telalead_antes_troca
+ * hands the time to Android; telalead_fim_quadro ends the frame. */
+int    telalead_alvo(double agora, double *alvo, double *pts);
+int    telalead_fixado(void);            // pinned this frame or within 0.5 s: keep vsync-paced swaps
+void   telalead_fim_quadro(void);
+void   telalead_pin_relatorio(unsigned *quadros, unsigned *tarde, double *leadMs, double *periodoMs, int *estado);
 
 #endif

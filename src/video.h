@@ -262,6 +262,10 @@ int    video_pos_amostra(double *pos, double *carimbo, double *incerteza, unsign
 // Subtitles locked to the picture (quadrotela.h): the time of the video frame
 // on screen at `quando` (monotonic s). 1 = known (frame sync on, frames flowing).
 int    video_quadro_na_tela(double quando, double *pts);
+// Pinned present (quadrotela.h): the first instant >= `desde` on the video's
+// release grid for a vsync of `periodo` s, and the video frame on screen at it.
+// 0 = can't pin now (frames not flowing, not on that grid, frame sync off).
+int    video_quadro_alvo(double desde, double periodo, double *alvo, double *pts);
 #endif
 #if defined(NV_ANDROID) || defined(NV_WEBOS)
 // Video frame rate for the libass frame grid (assrender_definir_fps), as the

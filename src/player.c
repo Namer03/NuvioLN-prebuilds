@@ -583,17 +583,21 @@ static double posLegenda(void) {
 #if defined(NV_ANDROID) && ASS_NOVO
   /* Screen look-ahead (telalead.h): what we draw now is on screen a frame or
    * two later; ask the clock for that moment. Frame sync on, playing only. */
-  { double agora = monoSeg();
+  { double agora = monoSeg(), alvo, q;
     telalead_leitura(agora);
-    if (relLeg.carimbo && relLeg.tocando && assperf_get(AP_QUADRO)) agora += telalead_s();
-    v = relogio_ler(&relLeg, agora);
-    /* Locked to the picture (quadrotela.h, owner 07/12/2026, S21 slow pan:
-     * "early, goes away, comes back"): the time of the video frame that is on
-     * screen when ours is, not the smooth clock between two frames. A frame
-     * far from the clock (should not happen) is ignored. */
-    if (relLeg.carimbo && relLeg.tocando) {
-      double q;
-      if (video_quadro_na_tela(agora, &q) && fabs(q - v) < 0.5) v = q;
+    /* Pinned present (quadrotela.h, telalead.c): this frame goes on screen at
+     * `alvo`, on the same vsync as the video frame `q`. Draw that frame. */
+    if (relLeg.carimbo && relLeg.tocando && telalead_alvo(agora, &alvo, &q)) {
+      v = relogio_ler(&relLeg, alvo);
+      if (fabs(q - v) < 0.5) v = q;
+    } else {
+      if (relLeg.carimbo && relLeg.tocando && assperf_get(AP_QUADRO)) agora += telalead_s();
+      v = relogio_ler(&relLeg, agora);
+      /* Locked to the picture (quadrotela.h, owner 07/12/2026, S21 slow pan:
+       * "early, goes away, comes back"): the time of the video frame that is on
+       * screen when ours is, not the smooth clock between two frames. A frame
+       * far from the clock (should not happen) is ignored. */
+      if (relLeg.carimbo && relLeg.tocando && video_quadro_na_tela(agora, &q) && fabs(q - v) < 0.5) v = q;
     } }
 #else
   v = relogio_ler(&relLeg, monoSeg());
