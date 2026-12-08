@@ -26,6 +26,7 @@ int  video_mpv_ativo(void) { return 0; }
 int  video_mpv_legenda_quer(void) { return 0; }
 int  video_mpv_escolher(int pode) { (void)pode; return 0; }
 void video_mpv_desenhar(void) {}
+void video_mpv_vigiar(void) {}
 void video_mpv_host(void *abrir, void *parar, void *pausar, void *buscar, void *volume, void *janela, void *pos, void *escolher, void *aspecto)
 { (void)abrir; (void)parar; (void)pausar; (void)buscar; (void)volume; (void)janela; (void)pos; (void)escolher; (void)aspecto; }
 void video_mpv_resumo(char *b, size_t n) { if (b && n) snprintf(b, n, "mpv=none"); }
@@ -245,6 +246,11 @@ static atomic_int videoSoft, recusaPend, recarregandoSoft;
  * file again at the same point, up to 3 times per open (8 -> 6 -> 6/16-bit
  * -> stereo). */
 static atomic_int audioRecusaPend, audioRecargas;
+/* "the TV did not take the new audio track" (S95C 2026-12-08: a track picked
+ * while the TV was getting ready lost the sound, then the TV never got
+ * ready): the same file again at the same point with that track (aidForcado,
+ * kept over the picker in antesDeEscolher); counts with audioRecargas. */
+static atomic_int faixaPend, aidForcado;
 static char urlAberta[8192];
 
 int video_mpv_ativo(void) { return atomic_load(&ativoSessao); }
@@ -562,7 +568,12 @@ static void antesDeEscolher(void) {
       }
     }
     if (nA) k = audioesc_escolher(c, nA, &o);
-    if (k >= 0) {
+    if (atomic_load(&aidForcado) > 0) {
+      char s[24];
+      snprintf(s, sizeof s, "%d", atomic_load(&aidForcado));
+      prop("aid", s);
+      printf("[mpv] audio before playback (the track picked before the reopen): track %s\n", s);
+    } else if (k >= 0) {
       char s[24];
       snprintf(s, sizeof s, "%lld", (long long)ids[k]);
       prop("aid", s);
@@ -613,6 +624,29 @@ static void recarregarAudio(void) {
   cmd("loadfile", urlAberta, "replace", NULL);
 }
 
+// mpv's line "the TV did not take the new audio track": the same file again
+// at the same point with the track mpv has now (up to 3 reopens per open,
+// shared with the audio format ladder).
+static void recarregarFaixa(void) {
+  char ini[32];
+  int ms = atomic_load(&posMs), aid = 0;
+  char *v;
+  if (!urlAberta[0] || atomic_fetch_add(&audioRecargas, 1) >= 3) return;
+  v = M.get_property_string(mpv, "aid");
+  if (v) { aid = atoi(v); M.free(v); }
+  if (aid <= 0) return;
+  if (ms <= 0) ms = ehResume ? resMs : iniMs;
+  atomic_store(&aidForcado, aid);
+  atomic_store(&recarregandoSoft, 1);   // not a new video for the app
+  snprintf(ini, sizeof ini, "%.3f", ms / 1000.0);
+  prop("start", ms > 0 ? ini : "none");
+  printf("[mpv] the TV did not take the audio track change: reopening at %.3f s with track %d\n",
+         ms / 1000.0, aid);
+  fflush(stdout);
+  etapa("note mpv-audio-track reopen at %d ms, track %d", ms, aid);
+  cmd("loadfile", urlAberta, "replace", NULL);
+}
+
 static void diagnosticoAberto(void) {
   static const char *const p[] = { "current-vo", "current-ao", "hwdec-current", "video-codec", "audio-codec-name",
                                    "video-params/pixelformat", "audio-params/format", "audio-params/channel-count",
@@ -649,6 +683,7 @@ static void *eventos(void *arg) {
         printf("[mpv] %s/%s: %s", m->prefix, m->level, m->text);
         if (strstr(m->text, "the TV refused this video") && !atomic_load(&videoSoft)) atomic_store(&recusaPend, 1);
         if (strstr(m->text, "the TV refused this audio")) atomic_store(&audioRecusaPend, 1);
+        if (strstr(m->text, "the TV did not take the new audio track")) atomic_store(&faixaPend, 1);
         break;
       }
       case MPV_EVENT_HOOK: {
@@ -666,7 +701,7 @@ static void *eventos(void *arg) {
         if (atomic_exchange(&recarregandoSoft, 0)) {
           // The reopen after the TV refused the video: the same video for the app.
           printf("[mpv] reopened at the same point (%s, %u ms since the open)\n",
-                 atomic_load(&videoSoft) ? "mpv decodes the video" : "audio stepped down", ms);
+                 atomic_load(&videoSoft) ? "mpv decodes the video" : atomic_load(&aidForcado) > 0 ? "audio track kept" : "audio stepped down", ms);
           diagnosticoAberto();
           subAtraso();
           break;
@@ -758,6 +793,7 @@ static void *eventos(void *arg) {
     }
     if (atomic_exchange(&recusaPend, 0)) recarregarSoft();
     if (atomic_exchange(&audioRecusaPend, 0)) recarregarAudio();
+    if (atomic_exchange(&faixaPend, 0)) recarregarFaixa();
     // Nothing playing 10 s after the open: where every thread waits (only
     // /proc reads: a stuck mpv core would block any mpv call here).
     if (!tocandoEnviado && !fiosDespejados && abriuEmMs && atomic_load(&ativoSessao) &&
@@ -939,6 +975,23 @@ static int programa(void) {
   return 1;
 }
 
+// app.c, app thread, every frame: mpv's requests to the drawing thread are
+// answered even while the video is not on screen (the load screen, menus).
+// Only video_mpv_desenhar answered them, so a request made during the load
+// waited for ever (Hi10P's first picture, S95C 2026-12-08). A picture mpv has
+// ready stays flagged for video_mpv_desenhar to draw.
+static long long ultDesenhoNs;
+void video_mpv_vigiar(void) {
+  EstadoGl s;
+  uint64_t f;
+  if (!rc || !atomic_load(&quadroNovo)) return;
+  if (agoraNs() - ultDesenhoNs < 100000000LL) return;   // the video is on screen: the draw answers
+  salvar(&s);
+  f = M.render_context_update(rc);
+  restaurar(&s);
+  if (!(f & MPV_RENDER_UPDATE_FRAME)) atomic_store(&quadroNovo, 0);
+}
+
 // player.c, app thread, over the video hole (where the subtitles go): mpv's
 // OSD/subtitle layer (transparent elsewhere, the video rect cleared to 0 so the
 // plane shows), premultiplied, drawn over the frame.
@@ -947,6 +1000,7 @@ void video_mpv_desenhar(void) {
   EstadoGl s;
   GLint vp[4];
   if (!rc || !atomic_load(&ativoSessao)) return;
+  ultDesenhoNs = agoraNs();
   queda_vigiar();
   MIGALHA("crumb mpv-draw %d: enter", 5 - migalhas);
   glGetIntegerv(GL_VIEWPORT, vp);
@@ -1160,6 +1214,49 @@ static int criar(void) {
 // ---------------------------------------------------------------- host API
 // Same contract as tizen-tpk/Video.cs: headers are "Name: value" lines;
 // X-Nuvio-Start / X-Nuvio-Resume / X-Nuvio-Prebuffer never go to the network.
+/* What HDR mode the TV is actually in, from libavoc (the TV's picture
+ * service, over D-Bus): avoc_get_hdr_status(int *) and avoc_get_hdr_type(int *)
+ * take only the result pointer (S95C libavoc.so disassembly, 2026-12-08). The
+ * raw numbers are logged every 5 s while mpv plays when they change, and once
+ * a minute anyway; the meaning of each type number is learned from an SDR, an
+ * HDR10 and an HDR10+ file. Its own thread: a D-Bus call may wait. */
+static void *hdrTvFio(void *arg) {
+  void *lib;
+  int (*st)(int *), (*ty)(int *);
+  int ultS = -999, ultT = -999, ultRs = -999, ultRt = -999;
+  long long ultLog = 0;
+  (void)arg;
+  lib = dlopen("libavoc.so", RTLD_NOW | RTLD_LOCAL);
+  if (!lib) { printf("[mpv] TV HDR mode: libavoc.so not loaded (%s)\n", dlerror()); fflush(stdout); return NULL; }
+  st = (int (*)(int *))dlsym(lib, "avoc_get_hdr_status");
+  ty = (int (*)(int *))dlsym(lib, "avoc_get_hdr_type");
+  if (!st || !ty) { printf("[mpv] TV HDR mode: libavoc.so has no avoc_get_hdr_status/type\n"); fflush(stdout); return NULL; }
+  for (;;) {
+    int s = -1, t = -1, rs, rt;
+    long long a, b;
+    sleep(5);
+    if (!atomic_load(&ativoSessao) || atomic_load(&posMs) <= 0) { ultS = ultT = -999; continue; }
+    a = agoraNs();
+    rs = st(&s);
+    rt = ty(&t);
+    b = agoraNs();
+    if (s != ultS || t != ultT || rs != ultRs || rt != ultRt || b - ultLog >= 60000000000LL) {
+      printf("[mpv] TV HDR mode: status %d (return %d), type %d (return %d), %lld ms\n",
+             s, rs, t, rt, (b - a) / 1000000LL);
+      fflush(stdout);
+      ultS = s; ultT = t; ultRs = rs; ultRt = rt; ultLog = b;
+    }
+  }
+  return NULL;
+}
+static void startHdrTv(void) {
+  static int iniciado;
+  pthread_t t;
+  if (iniciado) return;
+  iniciado = 1;
+  if (pthread_create(&t, NULL, hdrTvFio, NULL) == 0) pthread_detach(t);
+}
+
 static void mAbrir(const char *url, const char *cab) {
   char campos[4096] = "", ua[512] = "";
   size_t usado = 0;
@@ -1169,6 +1266,7 @@ static void mAbrir(const char *url, const char *cab) {
   atomic_store(&posMs, 0); atomic_store(&pausadoA, 0);
   atomic_store(&videoSoft, 0); atomic_store(&recusaPend, 0); atomic_store(&recarregandoSoft, 0);
   atomic_store(&audioRecusaPend, 0); atomic_store(&audioRecargas, 0);
+  atomic_store(&faixaPend, 0); atomic_store(&aidForcado, 0);
   fiosDespejados = 0; cargaT = 0; cargaAntN = 0;
   snprintf(urlAberta, sizeof urlAberta, "%s", url ? url : "");
   mkvfix_mpv_tap_limpar();   // the subtitle tap starts over with this file
@@ -1210,6 +1308,17 @@ static void mAbrir(const char *url, const char *cab) {
   // mpv's own video decoder (Hi10P, a video the TV refuses): 4 threads on
   // the 4 cores, not mpv's cores + 1 (the stall after "Requesting 5 threads").
   prop("vd-lavc-threads", "4");
+  // No direct rendering: with it mpv's decoder asks this app's drawing thread
+  // for every picture's buffer, and that thread answers only while the video
+  // is on screen. Hi10P hung on its first picture during the load and froze
+  // the TV on exit (S95C 2026-12-08). This GPU has no 16-bit textures, so
+  // 10-bit pictures are converted on the CPU anyway: nothing is lost.
+  prop("vd-lavc-dr", "no");
+  // mpv draws the video: keyframe seeks only. The TV hands pictures back only
+  // once it is ready, which needs mpv's audio, which waits for a picture at
+  // or after the seek point: mpv's stand-in picture is at the keyframe.
+  prop("hr-seek", ajustes_mpv_video_gl() ? "no" : "default");
+  startHdrTv();
   {
     /* Whenever mpv draws the video (mpv video output = mpv draws, or a video
      * the TV refuses, Hi10P): the cheapest GL path on a TV GPU, one bilinear
@@ -1308,7 +1417,11 @@ static void mEscolher(int tipo, int idx) {
       nv_tpk_video_evento(EV_VELOCIDADE, idx, r >= 0);
       break;
     }
-    case 4: snprintf(s, sizeof s, "%.3f", idx / 1000.0); buscaAlvoMs = idx; cmd("seek", s, "absolute+exact", NULL); break;
+    case 4:
+      snprintf(s, sizeof s, "%.3f", idx / 1000.0); buscaAlvoMs = idx;
+      // mpv draws the video: keyframe seeks only (see hr-seek in mAbrir).
+      cmd("seek", s, ajustes_mpv_video_gl() ? "absolute+keyframes" : "absolute+exact", NULL);
+      break;
     case 5: prop("mute", idx ? "yes" : "no"); break;
     case 6: diagnosticoAberto(); break;
     default: break;

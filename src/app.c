@@ -168,6 +168,7 @@
 #include "passo.h"
 #ifdef NV_TPK
 void video_tpk_cdn_arquivo(const char *url, int usenet, int item, int file);
+void video_mpv_vigiar(void);   // video_mpv_tpk.c: answers mpv's drawing-thread requests every frame
 #include "tpkborda.h"
 #endif
 #include "addons.h"
@@ -7792,6 +7793,9 @@ static void desenharTelas(Uint32 agora) {
   // HDR/DV, legenda e tela do DV inclusive. Volta a 1 depois da tela do DV.
   if (player_aberto()) gfx_hdr_ui = player_ui_hdr();
   CAMADA_SE(player_aberto());
+#ifdef NV_TPK
+  video_mpv_vigiar();
+#endif
   player_desenhar(agora);
   // O overlay do guia vai POR CIMA do player — o video continua atras do fundo
   // a 94%, que e o que diz "a TV nao parou" enquanto se troca de canal.
