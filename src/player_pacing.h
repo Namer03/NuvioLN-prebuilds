@@ -28,7 +28,9 @@ static inline int player_skip_present(int open, int ui, int lastBare,
 }
 
 /* Native swaps can follow the video plane's clock. With UI visible, use an
- * unpaced swap and bound the full iteration to 60 Hz, including swap time. */
+ * unpaced swap and bound the full iteration to 60 Hz, including swap time.
+ * webOS only since 08/12/2026: on Android and the .tpk the overlay stays on
+ * vsync (main.c), because 16 ms unpaced frames stutter against a 60 Hz screen. */
 static inline unsigned player_frame_wait(int ui, unsigned elapsed) {
   return ui && elapsed < 16u ? 16u - elapsed : 0u;
 }

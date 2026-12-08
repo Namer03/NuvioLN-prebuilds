@@ -2404,6 +2404,16 @@ int main(int argc, char **argv) {
     if (playerClockUi == playerUi) sourceLoadingVsyncFailed = 0;
     else if (sourceLoadingVsyncFailed) playerClockUi = playerUi;
 #endif
+#if defined(NV_ANDROID) || defined(NV_TPK)
+    /* Overlay over the video stays on the display's vsync (owner 08/12/2026:
+     * subtitles stuttered on the S95C and on Android although every frame was
+     * rendered). Unpaced swaps with a 16 ms sleep ran the overlay at 62.5 Hz
+     * against a 60 Hz screen: some refreshes got two new frames (one never
+     * shown), some none (the old one repeated), so moving subtitles stepped
+     * unevenly. On a display switched to the video's rate (24 Hz) vsync gives
+     * one overlay frame per video frame, which is all it can show anyway. */
+    playerClockUi = 0;
+#endif
     if (playerClockUi != playerUiPrevious) {
 #if !defined(__APPLE__) && !defined(__EMSCRIPTEN__)
       if (SDL_GL_SetSwapInterval(playerClockUi ? 0 : 1) != 0) {
