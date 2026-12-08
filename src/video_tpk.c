@@ -808,6 +808,17 @@ static void hostAbrir(const char *url, const char *cab) {
         hAbrir(url, c);
         return;
       }
+      if (video_mpv_ativo() && !cv.ativo && ini.seg <= 1.0 && ini.pct > 0 && ini.pct < 100) {
+        // mpv opens at a percent itself (start=N%) and answers EV_INICIO with
+        // the point in ms: no seek after ready racing the TV's preparation.
+        ini.enviado = 1; ini.ms = 0;
+        atomic_store(&iniHostFim, 0); atomic_store(&iniHostMs, -1);
+        printf("[video] saved point %.2f %% goes with the open: mpv starts there (the file's length not known yet)\n", ini.pct);
+        fflush(stdout);
+        snprintf(c, sizeof c, "%s%sX-Nuvio-StartPct: %.4f", cab ? cab : "", cab && *cab ? "\n" : "", ini.pct);
+        hAbrir(url, c);
+        return;
+      }
       ini.estado = -1;
       printf("[video] saved point: the app seeks after ready (%s)\n",
              cv.ativo ? "converted DTS/TrueHD stream" : ini.seg <= 1.0 && ini.pct > 0 ? "a percent, the file's length not known yet" : "no point");
@@ -2084,6 +2095,7 @@ static void iniBombear(void) {
   if (atomic_load(&iniHostFim)) {
     int ms = atomic_load(&iniHostMs);
     ini.estado = ms >= 0 ? 1 : -1;
+    if (ms >= 0 && ini.ms <= 0) ini.ms = ms;   // mpv's percent start: the point it reached
     if (ms >= 0) printf("[video] saved point: the host started at %d ms (asked %d ms)\n", ms, ini.ms);
     else printf("[video] saved point: the host did not seek before Start; the app seeks after ready\n");
     fflush(stdout);

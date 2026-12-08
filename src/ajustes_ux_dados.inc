@@ -339,7 +339,7 @@ static const char *uxSinonimos(int op) {
       return "miniatura barra tempo qualidade resolucao decodificador cpu gpu hardware";
     case AJ_MPV_MOTOR: case AJ_MPV_AUDIO: case AJ_MPV_CACHE: case AJ_MPV_HDR10: case AJ_MPV_BIND:
     case AJ_MPV_SERIAL: case AJ_MPV_TAMANHO: case AJ_MPV_PROBE: case AJ_MPV_VIDEO: case AJ_MPV_GLBUF: case AJ_MPV_HDR10P:
-      return "mpv player engine samsung test audio stereo passthrough cache hdr10 display bind submit lock seek struct check frame probe decoded video output draws buffers reference copy scale hdr10+ hdr10plus dolby vision";
+      return "mpv player engine samsung test audio stereo surround lossless 5.1 7.1 earc passthrough cache hdr10 display bind submit lock seek struct check frame probe decoded video output draws buffers reference copy scale hdr10+ hdr10plus dolby vision";
     case AJ_JANELA_MODO:
       return "window mode opaque translucent video wayland";
     default: return "";

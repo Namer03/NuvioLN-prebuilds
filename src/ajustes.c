@@ -793,7 +793,7 @@ typedef enum {
   // LOCAL, append-only.
   AJ_MINI_QUALIDADE, AJ_MINI_DECODER,
   // mpv engine test (claude/mpv-tizen-PLAN.md, .tpk NuvioTpk60/NuvioTpk with libmpv.so):
-  // Player engine 0 Samsung / 1 mpv (test); mpv audio 0 Stereo / 1 Passthrough;
+  // Player engine 0 Samsung / 1 mpv (test); mpv audio 0 Stereo / 1 Surround (lossless);
   // mpv cache 0 Small / 1 Medium / 2 mpv default; mpv HDR10 info 0 On / 1 Off;
   // mpv display bind 0 mpv thread (KhooLy's original) / 1 Main thread; Window mode
   // (own-window host) 0 Opaque + video / 1 Translucent; mpv submit lock and mpv
@@ -874,7 +874,7 @@ static const char *V_QUADROS_TAXA[] = { "Sempre", "Só sem interrupção", "Desl
 static const char *V_MINI_QUALIDADE[] = { "Automática", "Alta", "Média", "Baixa" };
 static const char *V_MINI_DECODER[] = { "CPU", "GPU" };
 static const char *V_MPV_MOTOR[] = { "Samsung", "mpv (test)" };
-static const char *V_MPV_AUDIO[] = { "Stereo", "Passthrough" };
+static const char *V_MPV_AUDIO[] = { "Stereo", "Surround (lossless)" };
 static const char *V_MPV_CACHE[] = { "Small", "Medium", "mpv default" };
 static const char *V_MPV_HDR10[] = { "On", "Off" };
 static const char *V_MPV_BIND[] = { "mpv thread", "Main thread" };
@@ -3240,7 +3240,7 @@ static int ajMpvVisivel(int op) {
 #endif
 }
 int ajustes_mpv_motor(void)  { return valor[AJ_MPV_MOTOR] == 1; }
-int ajustes_mpv_audio(void)  { return valor[AJ_MPV_AUDIO] == 1; }      // 1 = Passthrough
+int ajustes_mpv_audio(void)  { return valor[AJ_MPV_AUDIO] == 1; }      // 1 = Surround (lossless)
 int ajustes_mpv_cache(void)  { int v = valor[AJ_MPV_CACHE]; return v < 0 || v > 2 ? 0 : v; }
 int ajustes_mpv_hdr10(void)  { return valor[AJ_MPV_HDR10] != 1; }      // 1 = send it
 int ajustes_mpv_bind_mpv(void) { return valor[AJ_MPV_BIND] != 1; }     // 1 = on mpv's thread (KhooLy's original)
@@ -8728,7 +8728,7 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_QUADROS_TAXA: return "Troca a frequência da tela para a do vídeo (24, 25, 50 ou 60 Hz), sem trancos no movimento. Sempre: a tela pode apagar 1 ou 2 segundos ao trocar. Só sem interrupção: só troca quando a TV não apaga. Vale a partir do próximo vídeo.";
     case AJ_MINI_QUALIDADE: return "Tamanho das miniaturas feitas nesta TV. Automática escolhe pela memória e pela velocidade da TV. Vale a partir do próximo título.";
     case AJ_MPV_MOTOR: return "Test: play videos with mpv on the TV's video decoder instead of Samsung's player. mpv draws the subtitles. TorBox burn-in and audio from another source still use Samsung's player. Applies when the next video opens.";
-    case AJ_MPV_AUDIO: return "Stereo: mpv decodes every audio track to stereo. Passthrough (test, not built yet): AC3, E-AC3 and AAC go to the TV as they are. Applies when the next video opens.";
+    case AJ_MPV_AUDIO: return "Stereo: mpv decodes every audio track to stereo. Surround (lossless): mpv decodes the track (TrueHD and DTS-HD MA losslessly) and sends up to 7.1 channels of 24-bit PCM to the TV and your eARC speakers; if the TV refuses that, it steps down to 5.1 and then stereo. Applies when the next video opens.";
     case AJ_MPV_CACHE: return "How much video mpv keeps in memory. Small: 32 MB ahead, 8 MB behind. Medium: 64 / 16 MB. mpv default: about 150 / 50 MB, may make the TV close the app. Applies when the next video opens.";
     case AJ_MPV_HDR10: return "Send the video's HDR10 information to the TV (not built yet in this test). Applies when the next video opens.";
     case AJ_MPV_BIND: return "Where mpv attaches the video plane to the window. mpv thread: KhooLy's original, works on Tizen 6. Main thread: what other Tizen 9 apps do; try it if the video does not show. Applies when the next video opens.";

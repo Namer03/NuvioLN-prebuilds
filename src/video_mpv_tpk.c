@@ -36,6 +36,7 @@ void video_mpv_legenda_escala(void) {}
 #include <mpv/client.h>
 #include <mpv/render.h>
 #include <mpv/render_gl.h>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -225,9 +226,11 @@ static atomic_int posMs, durMsA, tocandoA, pausadoA, temLegenda, sidAtual;
 static atomic_int geracao;         // one per open
 static atomic_int quadroNovo;
 static int resPend, resMs, resPausado, iniPend, iniMs, ehResume;
+static double iniPct;   // X-Nuvio-StartPct: the saved point as a percent (the length not known yet)
 static int buscaAlvoMs = -1;
 static int telaW = 1920, telaH = 1080;
 static unsigned abriuEmMs;
+static int fiosDespejados;   // the thread dump of a stalled open, once per open
 static int prontoEnviado, tocandoEnviado;
 static char urlLog[160];
 /* The TV refused this file's video (S95C 07/12/2026, H.264 Hi10P: "prepare
@@ -237,6 +240,11 @@ static char urlLog[160];
  * MPV_ESPLUS_VIDEO=soft). That reopen's FILE_LOADED is not a new video for
  * the app (recarregandoSoft): no new track list, no new events. */
 static atomic_int videoSoft, recusaPend, recarregandoSoft;
+/* "the TV refused this audio" (Surround: more channels or bits than the TV
+ * prepares with): mpv has already stepped its PCM ladder down; the same
+ * file again at the same point, up to 3 times per open (8 -> 6 -> 6/16-bit
+ * -> stereo). */
+static atomic_int audioRecusaPend, audioRecargas;
 static char urlAberta[8192];
 
 int video_mpv_ativo(void) { return atomic_load(&ativoSessao); }
@@ -321,6 +329,151 @@ static void memoriaLinha(void) {
   fflush(stdout);
 }
 
+// ---------------------------------------------------------------- threads, load
+// One thread of this process: name, state, CPU ticks, where it waits.
+typedef struct { int tid; unsigned long ticks; char nome[20]; } FioCpu;
+static int lerFio(int tid, FioCpu *f, char *estado, char *wchan, size_t nw, char *sysc, size_t ns) {
+  char cam[64], l[512];
+  FILE *a;
+  f->tid = tid; f->ticks = 0; f->nome[0] = 0;
+  if (estado) *estado = '?';
+  snprintf(cam, sizeof cam, "/proc/self/task/%d/stat", tid);
+  if (!(a = fopen(cam, "r"))) return 0;
+  if (fgets(l, sizeof l, a)) {
+    char *ab = strchr(l, '('), *fe = strrchr(l, ')');
+    if (ab && fe && fe > ab) {
+      unsigned long ut = 0, st = 0;
+      char est = '?';
+      snprintf(f->nome, sizeof f->nome, "%.*s", (int)(fe - ab - 1), ab + 1);
+      // after ")": state, then fields 4..13, then utime (14) and stime (15)
+      if (sscanf(fe + 2, "%c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &est, &ut, &st) == 3) {
+        f->ticks = ut + st;
+        if (estado) *estado = est;
+      }
+    }
+  }
+  fclose(a);
+  if (wchan && nw) {
+    wchan[0] = 0;
+    snprintf(cam, sizeof cam, "/proc/self/task/%d/wchan", tid);
+    if ((a = fopen(cam, "r"))) { if (!fgets(wchan, (int)nw, a)) wchan[0] = 0; fclose(a); }
+  }
+  if (sysc && ns) {
+    sysc[0] = 0;
+    snprintf(cam, sizeof cam, "/proc/self/task/%d/syscall", tid);
+    if ((a = fopen(cam, "r"))) {
+      if (fgets(sysc, (int)ns, a)) { char *e = strpbrk(sysc, " \n"); if (e) *e = 0; } else sysc[0] = 0;
+      fclose(a);
+    }
+  }
+  return 1;
+}
+
+// Nothing played 10 s after the open (the Hi10P stall: mpv silent after
+// "Requesting N threads for decoding"): every thread and where it waits.
+static void fiosDespejar(const char *porque) {
+  DIR *d = opendir("/proc/self/task");
+  struct dirent *de;
+  int n = 0;
+  printf("[mpv] threads (%s):\n", porque);
+  if (!d) { printf("[mpv] threads: /proc/self/task unreadable\n"); fflush(stdout); return; }
+  while ((de = readdir(d))) {
+    FioCpu f;
+    char est, wc[64], sc[24];
+    int tid = atoi(de->d_name);
+    if (tid <= 0 || !lerFio(tid, &f, &est, wc, sizeof wc, sc, sizeof sc)) continue;
+    printf("[mpv]   thread %d %-16s state %c cpu %lu ticks wchan %s syscall %s\n", tid, f.nome, est, f.ticks,
+           wc[0] ? wc : "-", sc[0] ? sc : "-");
+    n++;
+  }
+  closedir(d);
+  printf("[mpv] threads: %d\n", n);
+  fflush(stdout);
+}
+
+// Every 5 s while playing: mpv's download speed and read-ahead, the CPU per
+// core and the busiest threads (which side runs out when it buffers).
+enum { CARGA_FIOS = 160 };
+static FioCpu cargaAnt[CARGA_FIOS];
+static int cargaAntN;
+static unsigned long long cpuAnt[9][2];   // [all, cpu0..7][busy, total]
+static long long cargaT;
+static void cargaLinha(void) {
+  char l[256], nucleos[96] = "";
+  unsigned long long agora[9][2] = {{0}};
+  int ncpu = 0, pctTotal = -1, o = 0;
+  long long t = agoraNs();
+  double dt = cargaT ? (t - cargaT) / 1e9 : 0;
+  long hz = sysconf(_SC_CLK_TCK);
+  FILE *a = fopen("/proc/stat", "r");
+  if (a) {
+    while (fgets(l, sizeof l, a) && !strncmp(l, "cpu", 3)) {
+      unsigned long long v[8] = {0}, tot = 0, ocioso;
+      int idx = l[3] == ' ' ? 0 : atoi(l + 3) + 1;
+      if (idx > 8) continue;
+      sscanf(strchr(l, ' '), "%llu %llu %llu %llu %llu %llu %llu %llu",
+             &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]);
+      for (int k = 0; k < 8; k++) tot += v[k];
+      ocioso = v[3] + v[4];
+      agora[idx][0] = tot - ocioso; agora[idx][1] = tot;
+      if (idx > 0 && idx > ncpu) ncpu = idx;
+    }
+    fclose(a);
+  }
+  if (cargaT) {
+    for (int c = 0; c <= ncpu; c++) {
+      unsigned long long db = agora[c][0] - cpuAnt[c][0], dtot = agora[c][1] - cpuAnt[c][1];
+      int pct = dtot ? (int)(db * 100 / dtot) : 0;
+      if (c == 0) pctTotal = pct;
+      else o += snprintf(nucleos + o, sizeof nucleos - o, "%s%d", c > 1 ? "/" : "", pct);
+    }
+  }
+  memcpy(cpuAnt, agora, sizeof cpuAnt);
+
+  // This process's threads: ticks since the last line.
+  FioCpu novo[CARGA_FIOS];
+  int nn = 0;
+  struct { int pct; char nome[20]; } top[4] = {{0}};
+  unsigned long somaProc = 0;
+  DIR *d = opendir("/proc/self/task");
+  struct dirent *de;
+  while (d && (de = readdir(d)) && nn < CARGA_FIOS) {
+    int tid = atoi(de->d_name);
+    if (tid <= 0 || !lerFio(tid, &novo[nn], NULL, NULL, 0, NULL, 0)) continue;
+    for (int k = 0; k < cargaAntN; k++) {
+      if (cargaAnt[k].tid != tid) continue;
+      unsigned long dtk = novo[nn].ticks - cargaAnt[k].ticks;
+      int pct = dt > 0 && hz > 0 ? (int)(dtk * 100.0 / (dt * hz)) : 0;
+      somaProc += dtk;
+      for (int q = 0; q < 4; q++) {
+        if (pct > top[q].pct) {
+          memmove(&top[q + 1], &top[q], (size_t)(3 - q) * sizeof top[0]);
+          top[q].pct = pct;
+          snprintf(top[q].nome, sizeof top[q].nome, "%s", novo[nn].nome);
+          break;
+        }
+      }
+      break;
+    }
+    nn++;
+  }
+  if (d) closedir(d);
+  memcpy(cargaAnt, novo, (size_t)nn * sizeof novo[0]);
+  cargaAntN = nn;
+  cargaT = t;
+  if (dt <= 0) return;   // the first call only takes the baseline
+
+  int64_t vel = -1; double adiante = -1;
+  M.get_property(mpv, "cache-speed", MPV_FORMAT_INT64, &vel);
+  M.get_property(mpv, "demuxer-cache-duration", MPV_FORMAT_DOUBLE, &adiante);
+  printf("[mpv] load: download %.1f Mbit/s, %.1f s read ahead | CPU %d%% (cores %s) | Nuvio %.0f%% of one core; busiest:",
+         vel >= 0 ? vel * 8 / 1e6 : -1.0, adiante, pctTotal, nucleos[0] ? nucleos : "?",
+         hz > 0 ? somaProc * 100.0 / (dt * hz) : -1.0);
+  for (int q = 0; q < 4 && top[q].pct > 0; q++) printf(" %s %d%%", top[q].nome, top[q].pct);
+  printf("\n");
+  fflush(stdout);
+}
+
 // ---------------------------------------------------------------- tracks
 static void listarFaixas(void) {
   mpv_node n;
@@ -396,7 +549,9 @@ static void antesDeEscolher(void) {
       if (!strcmp(tipo, "audio") && nA < MAXA) {
         snprintf(rot[nA], sizeof rot[nA], "%s%s%s", title, title[0] ? " - " : "", codec);
         c[nA].idioma = lang; c[nA].codec = codec; c[nA].rotulo = rot[nA]; c[nA].canais = (int)ch;
-        c[nA].dts = audioesc_dts_truehd(codec, rot[nA]);
+        // Surround: mpv decodes DTS and TrueHD losslessly, so the file's main
+        // track is not skipped for a lighter one (the Samsung player's rule).
+        c[nA].dts = ajustes_mpv_audio() ? 0 : audioesc_dts_truehd(codec, rot[nA]);
         c[nA].pode = 1;                 // mpv decodes every audio codec itself
         c[nA].numero = (int)id - 1;     // the index the menu gets (nv_tpk_video_faixa)
         ids[nA++] = id;
@@ -442,6 +597,22 @@ static void recarregarSoft(void) {
   cmd("loadfile", urlAberta, "replace", NULL);
 }
 
+// mpv's line "the TV refused this audio": mpv stepped its PCM ladder down;
+// the same file again at the same point (up to 3 times per open).
+static void recarregarAudio(void) {
+  char ini[32];
+  int ms = atomic_load(&posMs);
+  if (!urlAberta[0] || atomic_fetch_add(&audioRecargas, 1) >= 3) return;
+  if (ms <= 0) ms = ehResume ? resMs : iniMs;
+  atomic_store(&recarregandoSoft, 1);   // not a new video for the app
+  snprintf(ini, sizeof ini, "%.3f", ms / 1000.0);
+  prop("start", ms > 0 ? ini : "none");
+  printf("[mpv] the TV refused this audio format: reopening at %.3f s with fewer channels/bits\n", ms / 1000.0);
+  fflush(stdout);
+  etapa("note mpv-audio-refused reopen at %d ms", ms);
+  cmd("loadfile", urlAberta, "replace", NULL);
+}
+
 static void diagnosticoAberto(void) {
   static const char *const p[] = { "current-vo", "current-ao", "hwdec-current", "video-codec", "audio-codec-name",
                                    "video-params/pixelformat", "audio-params/format", "audio-params/channel-count",
@@ -477,6 +648,7 @@ static void *eventos(void *arg) {
           break;
         printf("[mpv] %s/%s: %s", m->prefix, m->level, m->text);
         if (strstr(m->text, "the TV refused this video") && !atomic_load(&videoSoft)) atomic_store(&recusaPend, 1);
+        if (strstr(m->text, "the TV refused this audio")) atomic_store(&audioRecusaPend, 1);
         break;
       }
       case MPV_EVENT_HOOK: {
@@ -493,7 +665,8 @@ static void *eventos(void *arg) {
         atomic_store(&durMsA, (int)(d * 1000));
         if (atomic_exchange(&recarregandoSoft, 0)) {
           // The reopen after the TV refused the video: the same video for the app.
-          printf("[mpv] reopened with mpv decoding the video (%u ms since the open)\n", ms);
+          printf("[mpv] reopened at the same point (%s, %u ms since the open)\n",
+                 atomic_load(&videoSoft) ? "mpv decodes the video" : "audio stepped down", ms);
           diagnosticoAberto();
           subAtraso();
           break;
@@ -504,7 +677,15 @@ static void *eventos(void *arg) {
         listarFaixas();
         subAtraso();   // Picture sync from the start, not only after a Style change
         if (!prontoEnviado) { prontoEnviado = 1; nv_tpk_video_evento(EV_PRONTO, (int)(d * 1000), 0); }
-        if (iniPend) { iniPend = 0; nv_tpk_video_evento(EV_INICIO, iniMs, 0); }
+        if (iniPend) {
+          iniPend = 0;
+          if (iniPct > 0) {
+            // mpv opened at the percent: the point in ms now that the length is known.
+            iniMs = (int)(d * iniPct * 10.0);
+            printf("[mpv] opened at the saved point %.2f %% = %.1f s\n", iniPct, iniMs / 1000.0);
+          }
+          nv_tpk_video_evento(EV_INICIO, iniMs, 0);
+        }
         break;
       }
       case MPV_EVENT_VIDEO_RECONFIG: {
@@ -576,6 +757,15 @@ static void *eventos(void *arg) {
         break;
     }
     if (atomic_exchange(&recusaPend, 0)) recarregarSoft();
+    if (atomic_exchange(&audioRecusaPend, 0)) recarregarAudio();
+    // Nothing playing 10 s after the open: where every thread waits (only
+    // /proc reads: a stuck mpv core would block any mpv call here).
+    if (!tocandoEnviado && !fiosDespejados && abriuEmMs && atomic_load(&ativoSessao) &&
+        (unsigned)(agora / 1000000LL) - abriuEmMs >= 10000u) {
+      fiosDespejados = 1;
+      fiosDespejar("nothing is playing 10 s after the open");
+    }
+    if (tocandoEnviado && atomic_load(&ativoSessao) && agora - cargaT >= 5000000000LL) cargaLinha();
     // Position: 25 times a second while playing (the subtitle and seek bar clock).
     if (tocandoEnviado && agora - ultPos >= 40000000LL) {
       double t = -1;
@@ -875,6 +1065,7 @@ static void bindNoPrincipal(void) {
   setenv("MPV_ESPLUS_VIDEO", atomic_load(&videoSoft) ? "soft" : ajustes_mpv_video_gl() ? "gl" : "plane", 1);
   setenv("MPV_ESPLUS_GLBUF", ajustes_mpv_glbuf() == 1 ? "copy" : ajustes_mpv_glbuf() == 2 ? "scale" : "ref", 1);
   setenv("MPV_ESPLUS_HDR10PLUS", ajustes_mpv_hdr10p() ? "1" : "0", 1);
+  setenv("MPV_ESPLUS_AUDIO", ajustes_mpv_audio() ? "surround" : "stereo", 1);
   // Subtitle blocks from the bytes mpv downloads (mkvfix.c), read by mpv at
   // each open.
   { char hex[32];
@@ -974,9 +1165,11 @@ static void mAbrir(const char *url, const char *cab) {
   size_t usado = 0;
   int cache = ajustes_mpv_cache();
   atomic_fetch_add(&geracao, 1);
-  prontoEnviado = tocandoEnviado = 0; resPend = iniPend = 0; buscaAlvoMs = -1; ehResume = 0;
+  prontoEnviado = tocandoEnviado = 0; resPend = iniPend = 0; buscaAlvoMs = -1; ehResume = 0; iniPct = 0;
   atomic_store(&posMs, 0); atomic_store(&pausadoA, 0);
   atomic_store(&videoSoft, 0); atomic_store(&recusaPend, 0); atomic_store(&recarregandoSoft, 0);
+  atomic_store(&audioRecusaPend, 0); atomic_store(&audioRecargas, 0);
+  fiosDespejados = 0; cargaT = 0; cargaAntN = 0;
   snprintf(urlAberta, sizeof urlAberta, "%s", url ? url : "");
   mkvfix_mpv_tap_limpar();   // the subtitle tap starts over with this file
   if (!criar()) { nv_tpk_video_evento(EV_ERRO, -1, 2); return; }
@@ -990,6 +1183,10 @@ static void mAbrir(const char *url, const char *cab) {
       while (*v == ' ' && v < p + n) v++;
       nv = (size_t)(p + n - v);
       if (nk == 13 && !strncmp(p, "X-Nuvio-Start", 13)) { iniMs = atoi(v); iniPend = iniMs > 0; }
+      else if (nk == 16 && !strncmp(p, "X-Nuvio-StartPct", 16)) {
+        iniPct = atof(v); iniMs = 0; iniPend = iniPct > 0 && iniPct < 100;
+        if (!iniPend) iniPct = 0;
+      }
       else if (nk == 14 && !strncmp(p, "X-Nuvio-Resume", 14)) {
         resMs = atoi(v); resPausado = 0; ehResume = 1; resPend = 1;
         { const char *c = memchr(v, ',', nv); if (c) resPausado = atoi(c + 1) == 1; }
@@ -1010,6 +1207,9 @@ static void mAbrir(const char *url, const char *cab) {
   prop("mute", ehResume ? "yes" : "no");
   prop("pause", "no");
   prop("sid", "no");   // the app picks the subtitle (video_escolher_legenda)
+  // mpv's own video decoder (Hi10P, a video the TV refuses): 4 threads on
+  // the 4 cores, not mpv's cores + 1 (the stall after "Requesting 5 threads").
+  prop("vd-lavc-threads", "4");
   {
     /* Whenever mpv draws the video (mpv video output = mpv draws, or a video
      * the TV refuses, Hi10P): the cheapest GL path on a TV GPU, one bilinear
@@ -1027,13 +1227,14 @@ static void mAbrir(const char *url, const char *cab) {
     char inicio[32] = "none";
     int ms = ehResume ? resMs : iniPend ? iniMs : 0;
     if (ms > 0) snprintf(inicio, sizeof inicio, "%.3f", ms / 1000.0);
+    else if (!ehResume && iniPend && iniPct > 0) snprintf(inicio, sizeof inicio, "%.4f%%", iniPct);   // mpv's own percent start
     prop("start", inicio);
   }
   { const char *u = url ? url : "";
     const char *q = strpbrk(u, "?#");
     snprintf(urlLog, sizeof urlLog, "%.*s%s", (int)(q ? (size_t)(q - u) : strlen(u)) > 120 ? 120 : (int)(q ? (size_t)(q - u) : strlen(u)), u, q ? "?..." : ""); }
   printf("[mpv] open %s | settings: audio %s, cache %s, HDR10 info %s (not built yet), HDR10+ from Dolby Vision %s, display bind %s, submit lock %s, struct check %s, frame probe %s, video %s, subtitles %s, ASS mode %d, window %s, %zu header bytes%s%s\n",
-         urlLog, ajustes_mpv_audio() ? "Passthrough (NOT BUILT YET: stereo)" : "Stereo",
+         urlLog, ajustes_mpv_audio() ? "Surround (lossless PCM)" : "Stereo",
          cache == 0 ? "Small 32/8 MiB" : cache == 1 ? "Medium 64/16 MiB" : "mpv default (150/50)",
          ajustes_mpv_hdr10() ? "On" : "Off", ajustes_mpv_hdr10p() ? "On (probe)" : "Off",
          ajustes_mpv_bind_mpv() ? "mpv thread" : "main thread",
