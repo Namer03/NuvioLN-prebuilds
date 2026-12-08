@@ -1146,6 +1146,9 @@ static void bindNoPrincipal(void) {
   // mpv decodes it.
   setenv("MPV_ESPLUS_VIDEO", atomic_load(&videoSoft) ? "soft" : ajustes_mpv_video_gl() ? "gl" : "plane", 1);
   setenv("MPV_ESPLUS_GLBUF", ajustes_mpv_glbuf() == 1 ? "copy" : ajustes_mpv_glbuf() == 2 ? "scale" : "ref", 1);
+  // KhooLy's libmpv tries gpu-next (libplacebo) first for OpenGL; this app
+  // was built and tested on the gpu renderer, so it stays on it.
+  setenv("MPV_RENDER_RENDERER", "gpu", 1);
   setenv("MPV_ESPLUS_HDR10PLUS", ajustes_mpv_hdr10p() ? "1" : "0", 1);
   // Hi10P (10-bit H.264, decoded by mpv on the CPU): no deblocking, read by
   // mpv's vd_lavc at the first picture. FFmpeg has no 32-bit Arm NEON for

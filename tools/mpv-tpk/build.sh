@@ -5,13 +5,13 @@
 #   bash tools/mpv-tpk/build.sh [dir]     # default ~/.nuvio-mpv-tpk
 #
 # Source: the owner's fork of KhooLy's mpv (github.com/Namer03/mpv), branch
-# nuvio/nova-tizen, pinned below: mpvNova's mpv (upstream 97f1d50712 + mpvNova's
-# player patches, its libass 40dd004, FFmpeg n9.1, libplacebo 40a885d6) with
-# KhooLy's Tizen esplus work, our Tizen 9 switches (off by default) and the
-# split subtitle render (Optimized). That fork carries KhooLy's Tizen work
-# (esplusplayer video plane, decoder and audio output) and our fixes; fixes go
-# back to KhooLy as PRs. Its ci/tizen/build.sh builds a static FFmpeg, libass,
-# libplacebo and mbedTLS into one libmpv.so.
+# nuvio/khooly-tizen, pinned below: KhooLy's mpv (his gpu-next fork, branch
+# tizen-esplus) with upstream mpv master merged in, our Tizen work on top
+# (esplus fixes, HDR10+, Hi10P on the CPU, "mpv draws", the split subtitle
+# render), FFmpeg master 2fd6d21f76 + our 10-bit H.264 NEON, mpvNova-libass
+# 6dc26f5d55 + libass-nv + KhooLy's render-ahead API, libplacebo master
+# pinned. Fixes go back to KhooLy as PRs. Its ci/tizen/build.sh builds a static
+# FFmpeg, libass, libplacebo and mbedTLS into one libmpv.so.
 #
 # Built with the webOS toolchain image (tools/Dockerfile, gcc 14.2, ARMv7 softfp,
 # sysroot glibc 2.12), the same route as the P2P engine's libnuvio_engine.so
@@ -25,7 +25,7 @@ set -eu
 cd "$(dirname "$0")/../.." && source tools/ctr.sh
 
 MPV_REPO=https://github.com/Namer03/mpv.git
-MPV_COMMIT=22118cc52c9e6f0231c7130a81623e0380911ba5
+MPV_COMMIT=e6796a80b7ef796e5ba65bdadf2d9a5f27797682
 
 W="${1:-${NUVIO_MPV_TPK:-$HOME/.nuvio-mpv-tpk}}"
 mkdir -p "$W"
@@ -33,7 +33,7 @@ if [ ! -d "$W/mpv/.git" ]; then
   git init -q "$W/mpv"
   git -C "$W/mpv" remote add origin "$MPV_REPO"
 fi
-git -C "$W/mpv" fetch -q --depth 50 origin nuvio/nova-tizen
+git -C "$W/mpv" fetch -q --depth 50 origin nuvio/khooly-tizen
 git -C "$W/mpv" checkout -q "$MPV_COMMIT"
 FULL=$(git -C "$W/mpv" rev-parse HEAD)
 
