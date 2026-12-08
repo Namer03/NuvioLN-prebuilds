@@ -316,8 +316,54 @@ void nv_tpk_config(int espera, int zero) { esperaMs = espera; swapZero = zero; }
 // seguraria teclas, relogio e eventos do player. Se o app nao terminou o
 // quadro a tempo, o contexto fica com ele e o quadro seguinte do framework
 // pula ate ele devolver.
+static int quadroInterno(void);
+static double ritmoMs(void) {
+  struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+  return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
+}
+// [tpk-ritmo] (owner 08/12/2026: the overlay is not smooth on any screen;
+// the app draws in 1-6 ms but waits 25-50 ms for its turn). Every 10 s: how
+// often the host calls nv_tpk_quadro, how long the call stays with us (the
+// app's turn), and how long the host takes between our return and its next
+// call (its swap, its sleep, DALi). Splits "we are slow" from "the host is".
+static struct {
+  double t0, ultEntrada, ultSaida;
+  unsigned n, troca, pula, faixa[4];
+  double entreSoma, entrePior, dentroSoma, dentroPior, foraSoma, foraPior;
+} ritmo;
 __attribute__((visibility("default")))
 int nv_tpk_quadro(void) {
+  double e = ritmoMs(), s;
+  int r;
+  if (ritmo.ultEntrada > 0.0) {
+    double entre = e - ritmo.ultEntrada, fora = e - ritmo.ultSaida;
+    ritmo.n++;
+    ritmo.entreSoma += entre; if (entre > ritmo.entrePior) ritmo.entrePior = entre;
+    ritmo.foraSoma += fora; if (fora > ritmo.foraPior) ritmo.foraPior = fora;
+    ritmo.faixa[entre < 18.0 ? 0 : entre < 25.0 ? 1 : entre < 35.0 ? 2 : 3]++;
+  } else ritmo.t0 = e;
+  r = quadroInterno();
+  s = ritmoMs();
+  if (ritmo.ultEntrada > 0.0) {
+    double dentro = s - e;
+    ritmo.dentroSoma += dentro; if (dentro > ritmo.dentroPior) ritmo.dentroPior = dentro;
+    if (r == 1) ritmo.troca++; else if (r == 0) ritmo.pula++;
+  }
+  ritmo.ultEntrada = e; ritmo.ultSaida = s;
+  if (ritmo.n >= 30 && s - ritmo.t0 >= 10000.0) {
+    printf("[tpk-ritmo] 10s: %u host calls (%u swapped, %u skipped); between calls avg %.1f ms worst %.1f"
+           " [<18 ms %u, 18-25 %u, 25-35 %u, >35 %u]; inside ours avg %.1f worst %.1f;"
+           " host between our return and its next call avg %.1f worst %.1f\n",
+           ritmo.n, ritmo.troca, ritmo.pula, ritmo.entreSoma / ritmo.n, ritmo.entrePior,
+           ritmo.faixa[0], ritmo.faixa[1], ritmo.faixa[2], ritmo.faixa[3],
+           ritmo.dentroSoma / ritmo.n, ritmo.dentroPior, ritmo.foraSoma / ritmo.n, ritmo.foraPior);
+    fflush(stdout);
+    memset(&ritmo, 0, sizeof ritmo);
+    ritmo.t0 = s; ritmo.ultEntrada = e; ritmo.ultSaida = s;
+  }
+  return r;
+}
+static int quadroInterno(void) {
   int r;
   if (contextoFalhou) return -1;
   if (ctx == EGL_NO_CONTEXT) {
