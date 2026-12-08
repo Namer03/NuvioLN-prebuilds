@@ -27,6 +27,7 @@ int  video_mpv_legenda_quer(void) { return 0; }
 int  video_mpv_escolher(int pode) { (void)pode; return 0; }
 void video_mpv_desenhar(void) {}
 void video_mpv_vigiar(void) {}
+int video_mpv_soft_tocando(void) { return 0; }
 void video_mpv_host(void *abrir, void *parar, void *pausar, void *buscar, void *volume, void *janela, void *pos, void *escolher, void *aspecto)
 { (void)abrir; (void)parar; (void)pausar; (void)buscar; (void)volume; (void)janela; (void)pos; (void)escolher; (void)aspecto; }
 void video_mpv_resumo(char *b, size_t n) { if (b && n) snprintf(b, n, "mpv=none"); }
@@ -301,6 +302,13 @@ static atomic_int atrasoUlt;   // the last Delay the app sent (ms)
  * video-params/pixelformat (esplus-gl) at every video reconfig. */
 static atomic_int mpvDesenha;
 int video_mpv_gl(void) { return atomic_load(&ativoSessao) && atomic_load(&mpvDesenha); }
+/* mpv decodes the video itself (Hi10P, a video the TV refused): set at the
+ * video reconfig, cleared at each open. The thumbnail maker waits while this
+ * plays (miniatura.c). */
+static atomic_int mpvSoft;
+int video_mpv_soft_tocando(void) {
+  return atomic_load(&ativoSessao) && atomic_load(&mpvSoft) && !atomic_load(&pausadoA);
+}
 static void subAtraso(void) {
   char s[32];
   int leve = 0, pesada = 0, ag = 0, a = atomic_load(&atrasoUlt);
@@ -752,6 +760,7 @@ static void *eventos(void *arg) {
           // needed all four cores (S95C 2026-12-08). 30 s ahead, then it only
           // keeps up.
           prop("cache-secs", "30");
+          atomic_store(&mpvSoft, 1);
           printf("[mpv] mpv decodes this video: read-ahead capped at 30 s\n");
         }
         if (pf) M.free(pf);
@@ -1285,7 +1294,7 @@ static void mAbrir(const char *url, const char *cab) {
   atomic_store(&posMs, 0); atomic_store(&pausadoA, 0);
   atomic_store(&videoSoft, 0); atomic_store(&recusaPend, 0); atomic_store(&recarregandoSoft, 0);
   atomic_store(&audioRecusaPend, 0); atomic_store(&audioRecargas, 0);
-  atomic_store(&faixaPend, 0); atomic_store(&aidForcado, 0);
+  atomic_store(&faixaPend, 0); atomic_store(&aidForcado, 0); atomic_store(&mpvSoft, 0);
   fiosDespejados = 0; cargaT = 0; cargaAntN = 0;
   snprintf(urlAberta, sizeof urlAberta, "%s", url ? url : "");
   mkvfix_mpv_tap_limpar();   // the subtitle tap starts over with this file
@@ -1351,12 +1360,14 @@ static void mAbrir(const char *url, const char *cab) {
   {
     /* Whenever mpv draws the video (mpv video output = mpv draws, or a video
      * the TV refuses, Hi10P): the cheapest GL path on a TV GPU, one bilinear
-     * pass, no deband/linear-light passes. Dither stays (ordered, cheap):
-     * 10-bit video keeps its smooth gradients on the 8-bit screen. On the
-     * TV's video plane none of this runs (no GL filtering there). */
+     * pass, no deband/linear-light passes. No dither and 8-bit working
+     * buffers (rgba8, not rgba16f): Hi10P drawn by mpv lost 4-5 of every 24
+     * pictures at drawing time (S95C 2026-12-08); a little more banding in
+     * dark gradients is the cost. On the TV's video plane none of this runs
+     * (no GL filtering there). */
     static const char *const leve[][2] = {
       { "scale", "bilinear" }, { "dscale", "bilinear" }, { "cscale", "bilinear" },
-      { "dither-depth", "auto" }, { "dither", "ordered" }, { "deband", "no" }, { "correct-downscaling", "no" },
+      { "dither-depth", "no" }, { "fbo-format", "rgba8" }, { "deband", "no" }, { "correct-downscaling", "no" },
       { "linear-downscaling", "no" }, { "sigmoid-upscaling", "no" }, { "hdr-compute-peak", "no" },
     };
     for (size_t i = 0; i < sizeof leve / sizeof leve[0]; i++) prop(leve[i][0], leve[i][1]);

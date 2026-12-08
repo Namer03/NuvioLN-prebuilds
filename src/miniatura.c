@@ -483,6 +483,9 @@ static long lerFonte(void *u, int64_t ini, int64_t fim, unsigned char *dst) {
 
 // The player reconnecting or reopening the same source (reconnect, CDN link
 // renewal, DTS converter reopen, resume after Home).
+#ifdef NV_TPK
+int video_mpv_soft_tocando(void);   // video_mpv_tpk.c: mpv decodes the video itself and it plays
+#endif
 static int playerReabrindo(void) {
   if (video_reconectando()) return 1;
 #ifdef NV_TPK
@@ -505,6 +508,7 @@ static void *trabalhar(void *u) {
   unsigned long somaMs = 0;
   unsigned janela[8]; int nJanela = 0, iJanela = 0;   // last tiles timed without DTS
   Uint32 ultimaPausaLog = 0; int pausasCaladas = 0;
+  int esperaSoft = 0;              // waiting while mpv decodes the video itself (logged once per wait)
   Uint32 reabriuEm = 0;            // last time the player was reconnecting / reopening
   long decLogKB = 0;               // decoder size last logged
   int corteN[5] = {0}, corteLog[4] = {-1, -1, -1, -1}, corteTiles = 0;   // black bars: tiles per MiniQuadro.corteFonte
@@ -609,7 +613,19 @@ static void *trabalhar(void *u) {
     { double bf = video_buffer_fim(), pos = video_pos();
       int scrub;
       pthread_mutex_lock(&mu); scrub = alvoScrub >= 0 && (Sint32)(SDL_GetTicks() - alvoTick) < 4000; pthread_mutex_unlock(&mu);
-      if (bf > 0.5 && bf - pos < 8.0 && !scrub) { dormirJ(j, 500); continue; } }
+      if (bf > 0.5 && bf - pos < 8.0 && !scrub) { dormirJ(j, 500); continue; }
+#ifdef NV_TPK
+      // mpv decodes this video itself (Hi10P): it needs every core. With
+      // thumbnails being made it showed 13-22 of 24 fps, without them 22-24
+      // (S95C 2026-12-08). They wait while it plays; paused or scrubbing, on.
+      if (video_mpv_soft_tocando() && !scrub) {
+        if (!esperaSoft) { esperaSoft = 1; printf("[miniatura] waiting: mpv decodes this video itself; thumbnails while paused\n"); fflush(stdout); }
+        dormirJ(j, 1000);
+        continue;
+      }
+      if (esperaSoft) { esperaSoft = 0; printf("[miniatura] going on (paused, or the video is not decoded by mpv)\n"); fflush(stdout); }
+#endif
+    }
     // Kept on this TV as it fills, so a closed app or a Home does not lose it.
     { int nv; pthread_mutex_lock(&mu); nv = j->novos; pthread_mutex_unlock(&mu);
       if (nv < novosSalvos) novosSalvos = 0;          // a save went through: j->novos was zeroed
