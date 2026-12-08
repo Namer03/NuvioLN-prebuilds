@@ -476,6 +476,17 @@ static void cargaLinha(void) {
          vel >= 0 ? vel * 8 / 1e6 : -1.0, adiante, pctTotal, nucleos[0] ? nucleos : "?",
          hz > 0 ? somaProc * 100.0 / (dt * hz) : -1.0);
   for (int q = 0; q < 4 && top[q].pct > 0; q++) printf(" %s %d%%", top[q].nome, top[q].pct);
+  { // Smoothness: pictures mpv dropped (late on screen / skipped in the
+    // decoder) since the open, and the frame rate it estimates it shows.
+    int64_t voDrop = -1, decDrop = -1, atrasos = -1;
+    double fps = -1;
+    M.get_property(mpv, "frame-drop-count", MPV_FORMAT_INT64, &voDrop);
+    M.get_property(mpv, "decoder-frame-drop-count", MPV_FORMAT_INT64, &decDrop);
+    M.get_property(mpv, "vo-delayed-frame-count", MPV_FORMAT_INT64, &atrasos);
+    M.get_property(mpv, "estimated-vf-fps", MPV_FORMAT_DOUBLE, &fps);
+    printf(" | frames: %.2f fps, dropped %lld on screen + %lld in the decoder, %lld late",
+           fps, (long long)voDrop, (long long)decDrop, (long long)atrasos);
+  }
   printf("\n");
   fflush(stdout);
 }
@@ -734,6 +745,14 @@ static void *eventos(void *arg) {
                  !gl ? "the TV's video plane" : !strcmp(pf, "esplus-gl") ? "mpv (the TV decodes)" : "mpv (mpv decodes, software)",
                  pf ? pf : "?");
           subAtraso();
+        }
+        if (pf && strcmp(pf, "esplus") && strcmp(pf, "esplus-gl")) {
+          // mpv decodes (Hi10P): the download thread read ahead as fast as it
+          // could (62 s, half a core of HTTPS and parsing) while the decoder
+          // needed all four cores (S95C 2026-12-08). 30 s ahead, then it only
+          // keeps up.
+          prop("cache-secs", "30");
+          printf("[mpv] mpv decodes this video: read-ahead capped at 30 s\n");
         }
         if (pf) M.free(pf);
         break;
@@ -1314,6 +1333,16 @@ static void mAbrir(const char *url, const char *cab) {
   // the TV on exit (S95C 2026-12-08). This GPU has no 16-bit textures, so
   // 10-bit pictures are converted on the CPU anyway: nothing is lost.
   prop("vd-lavc-dr", "no");
+  // Hi10P on these four cores (S95C 2026-12-08: all four at 95-100 %, picture
+  // lagging). Only mpv's own decoder reads these; the TV-decoded paths do not:
+  //  - no deblocking on pictures nothing else is built from (about 10-20 % of
+  //    H.264 decode time, a little softness on those pictures only);
+  //  - a late picture is skipped in the decoder instead of stalling.
+  prop("vd-lavc-skiploopfilter", "nonref");
+  prop("framedrop", "decoder+vo");
+  // The read-ahead cap set for mpv's own decoding (VIDEO_RECONFIG) is undone:
+  // 10 h, past what the byte limit above holds.
+  prop("cache-secs", "36000");
   // mpv draws the video: keyframe seeks only. The TV hands pictures back only
   // once it is ready, which needs mpv's audio, which waits for a picture at
   // or after the seek point: mpv's stand-in picture is at the keyframe.
