@@ -25,7 +25,7 @@ set -eu
 cd "$(dirname "$0")/../.." && source tools/ctr.sh
 
 MPV_REPO=https://github.com/Namer03/mpv.git
-MPV_COMMIT=077d1e3ef905e3c343484ca992af3dff4261938b
+MPV_COMMIT=a08a6fc7daf894ead206356706f514123e8b7f10
 
 W="${1:-${NUVIO_MPV_TPK:-$HOME/.nuvio-mpv-tpk}}"
 mkdir -p "$W"
