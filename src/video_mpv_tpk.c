@@ -1147,6 +1147,11 @@ static void bindNoPrincipal(void) {
   setenv("MPV_ESPLUS_VIDEO", atomic_load(&videoSoft) ? "soft" : ajustes_mpv_video_gl() ? "gl" : "plane", 1);
   setenv("MPV_ESPLUS_GLBUF", ajustes_mpv_glbuf() == 1 ? "copy" : ajustes_mpv_glbuf() == 2 ? "scale" : "ref", 1);
   setenv("MPV_ESPLUS_HDR10PLUS", ajustes_mpv_hdr10p() ? "1" : "0", 1);
+  // Hi10P (10-bit H.264, decoded by mpv on the CPU): no deblocking, read by
+  // mpv's vd_lavc at the first picture. FFmpeg has no 32-bit Arm NEON for
+  // 10-bit H.264, and four cores fell to 10-14 fps in busy scenes (S95C
+  // 2026-12-08). Until that NEON exists; then back to "nonref" like the rest.
+  setenv("MPV_NV_HI10_NODEBLOCK", "1", 1);
   setenv("MPV_ESPLUS_AUDIO", ajustes_mpv_audio() ? "surround" : "stereo", 1);
   // Subtitle blocks from the bytes mpv downloads (mkvfix.c), read by mpv at
   // each open.
