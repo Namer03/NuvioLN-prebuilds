@@ -5806,6 +5806,110 @@ static int cpu_ler(const char *arq, char *b, size_t n) {
   return (int)k;
 }
 
+/* OUTSIDE THE APP (owner 08/12/2026: the first minute of a Hi10P file is
+ * harsh, the TV is busy with 110-190 % that is not ours). Every process in
+ * /proc (all readable without root: stat is world-readable) as % of one core,
+ * kernel threads included, same names summed (kworker/0:1 -> kworker); and the
+ * kernel's own time from /proc/stat: system calls, hardware interrupts,
+ * softirq (the network stack receiving a download), I/O wait. */
+static double ass_mono_cpu(void) {
+  struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (double)ts.tv_sec + ts.tv_nsec / 1e9;
+}
+#define CPU_PROCS 700
+static struct { int pid; unsigned long long t; } procAnt[CPU_PROCS];
+static int procAntN;
+static unsigned long long kAnt[8];
+static int kTem;
+
+static void cpu_fora(double dt, double tck) {
+  typedef struct { int pid; unsigned long long t; char nome[20]; double pct; } Proc;
+  static Proc p[CPU_PROCS];
+  int n = 0, i, j, eu = (int)getpid();
+  char b[512], linha[700], kern[160] = "";
+  size_t o = 0;
+  unsigned long long k[8] = {0};
+  DIR *d;
+  struct dirent *e;
+  if (cpu_ler("/proc/stat", b, sizeof b) &&
+      sscanf(b, "cpu %llu %llu %llu %llu %llu %llu %llu %llu",
+             &k[0], &k[1], &k[2], &k[3], &k[4], &k[5], &k[6], &k[7]) >= 7) {
+    unsigned long long tot = 0, totAnt = 0;
+    for (i = 0; i < 8; i++) { tot += k[i]; totAnt += kAnt[i]; }
+    if (kTem && tot > totAnt) {
+      double c = 100.0 * (double)sysconf(_SC_NPROCESSORS_ONLN) / (double)(tot - totAnt);
+      snprintf(kern, sizeof kern, "user %.0f%%, system %.0f%%, irq %.0f%%, softirq %.0f%%, iowait %.0f%%",
+               (double)(k[0] + k[1] - kAnt[0] - kAnt[1]) * c, (double)(k[2] - kAnt[2]) * c,
+               (double)(k[5] - kAnt[5]) * c, (double)(k[6] - kAnt[6]) * c, (double)(k[4] - kAnt[4]) * c);
+    }
+    memcpy(kAnt, k, sizeof k); kTem = 1;
+  }
+  d = opendir("/proc");
+  while (d && (e = readdir(d)) != NULL && n < CPU_PROCS) {
+    char arq[64], *a, *z;
+    unsigned long long ut = 0, stt = 0;
+    int pid = atoi(e->d_name), len;
+    if (pid <= 0 || pid == eu) continue;
+    snprintf(arq, sizeof arq, "/proc/%d/stat", pid);
+    if (!cpu_ler(arq, b, sizeof b) || !(a = strchr(b, '(')) || !(z = strrchr(b, ')'))) continue;
+    if (sscanf(z + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu", &ut, &stt) != 2) continue;
+    len = (int)(z - a - 1);
+    if (len > 15) len = 15;
+    p[n].pid = pid;
+    snprintf(p[n].nome, sizeof p[n].nome, "%.*s", len, a + 1);
+    { char *barra = strchr(p[n].nome, '/'); if (barra) *barra = 0; }   /* kworker/0:1 -> kworker */
+    p[n].t = ut + stt;
+    p[n].pct = 0;
+    for (j = 0; j < procAntN; j++)
+      if (procAnt[j].pid == pid) {
+        if (dt > 0 && p[n].t >= procAnt[j].t) p[n].pct = 100.0 * (double)(p[n].t - procAnt[j].t) / tck / dt;
+        break;
+      }
+    n++;
+  }
+  if (d) closedir(d);
+  for (i = 0; i < n; i++) { procAnt[i].pid = p[i].pid; procAnt[i].t = p[i].t; }
+  procAntN = n;
+  if (dt <= 0) return;
+  for (i = 0; i < n; i++)
+    for (j = i + 1; j < n; j++)
+      if (p[j].pct > 0 && !strcmp(p[i].nome, p[j].nome)) { p[i].pct += p[j].pct; p[j].pct = -1; }
+  for (i = 0; i < 10; i++) {
+    int m = -1;
+    for (j = 0; j < n; j++) if (p[j].pct >= 1.0 && (m < 0 || p[j].pct > p[m].pct)) m = j;
+    if (m < 0) break;
+    o += (size_t)snprintf(linha + o, sizeof linha - o, "%s%s %.0f%%", i ? ", " : "", p[m].nome, p[m].pct);
+    p[m].pct = -1;
+    if (o >= sizeof linha - 40) break;
+  }
+  printf("[ass] 10s cpu outside the app (%d processes): %s | kernel: %s\n", n, o ? linha : "-", kern[0] ? kern : "-");
+}
+
+/* Its own thread, every 10 s: reading a few hundred /proc files must not hold
+ * the subtitle lock (cpu_10s runs under it). Started by the first 10 s report. */
+static void *cpu_fora_fio(void *x) {
+  double tck = (double)sysconf(_SC_CLK_TCK), ant = ass_mono_cpu();
+  (void)x;
+  if (tck <= 0) tck = 100;
+  cpu_fora(0, tck);
+  for (;;) {
+    double agora;
+    sleep(10);
+    agora = ass_mono_cpu();
+    cpu_fora(agora - ant, tck);
+    ant = agora;
+    fflush(stdout);
+  }
+  return NULL;
+}
+static void cpu_fora_iniciar(void) {
+  static int feito;
+  pthread_t t;
+  if (feito) return;
+  feito = 1;
+  if (pthread_create(&t, NULL, cpu_fora_fio, NULL) == 0) pthread_detach(t);
+}
+
 static void cpu_10s(double agora) {
   typedef struct { int tid; unsigned long long t; char nome[20]; double pct; } Fio;
   static Fio f[CPU_FIOS];
@@ -5866,6 +5970,7 @@ static void cpu_10s(double agora) {
   }
   printf("[ass] 10s cpu: TV busy=%.0f%% of %ld cores | app=%.0f%% (%d threads) | %s\n",
          tv, sysconf(_SC_NPROCESSORS_ONLN) * 100L, app, n, o ? linha : "-");
+  cpu_fora_iniciar();
 }
 #endif
 
