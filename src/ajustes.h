@@ -137,6 +137,7 @@ int ajustes_mpv_tamanho(void);    // 1 = MPV_ESPLUS_SIZECHECK (struct check)
 int ajustes_mpv_probe(void);      // MPV_ESPLUS_DECODED: 0 off, 1 frames + picture, 2 frames, no picture
 int ajustes_mpv_video_gl(void);   // MPV_ESPLUS_VIDEO=gl: mpv draws the video (SDR)
 int ajustes_mpv_glbuf(void);      // MPV_ESPLUS_GLBUF: 0 ref, 1 copy, 2 scale
+int ajustes_mpv_hdr10p(void);     // MPV_ESPLUS_HDR10PLUS: Dolby Vision -> HDR10+ (probe)
 int ajustes_janela_translucida(void);
 int ajustes_hdr_interface(void); // Experimental Android HDR output; default off.
 int ajustes_hdr_ui(void);   // #205: 1 = Automatico (padrao), 0 = Desligado

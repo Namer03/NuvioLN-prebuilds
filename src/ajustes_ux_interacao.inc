@@ -72,7 +72,7 @@ static int uxRequisito(int op) {
     case AJ_PROF_ELENCO: case AJ_PROF_TRAILERS: return AJ_PROF;
     case AJ_SEEKR_FITA: case AJ_SEEKR_AJUSTE: case AJ_MINI_QUALIDADE: case AJ_MINI_DECODER: return AJ_SEEKR_LIGADO;
     case AJ_MPV_AUDIO: case AJ_MPV_CACHE: case AJ_MPV_HDR10: case AJ_MPV_BIND:
-    case AJ_MPV_SERIAL: case AJ_MPV_TAMANHO: case AJ_MPV_PROBE: case AJ_MPV_VIDEO: case AJ_MPV_GLBUF: return AJ_MPV_MOTOR;
+    case AJ_MPV_SERIAL: case AJ_MPV_TAMANHO: case AJ_MPV_PROBE: case AJ_MPV_VIDEO: case AJ_MPV_GLBUF: case AJ_MPV_HDR10P: return AJ_MPV_MOTOR;
     case AJ_SAIDA_PLAYER: return AJ_RELOGIO;
     case AJ_MANTER_VIDEO: return !lig(AJ_RELOGIO) ? AJ_RELOGIO : AJ_SAIDA_PLAYER;
     case AJ_TMDB_IDIOMA: case AJ_TMDB_ARTE: case AJ_TMDB_FICHA: case AJ_TMDB_DATAS:

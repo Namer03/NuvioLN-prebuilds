@@ -413,4 +413,5 @@
   0, // mpvProbeLocal: Off
   0, // mpvVideoLocal: TV video plane
   0, // mpvFrameBufLocal: TV's own buffers (REFERENCE)
+  0, // mpvHdr10pLocal: Off
 

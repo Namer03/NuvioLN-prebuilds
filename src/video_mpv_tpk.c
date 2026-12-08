@@ -49,7 +49,9 @@ void video_mpv_legenda_escala(void) {}
 #include <GLES2/gl2.h>
 #include "ajustes.h"
 #include "assperf.h"
+#include "audioescolha.h"   // the audio order, run before mpv picks (on_preloaded)
 #include "legimagem.h"   // Picture sync: the video plane's delay behind the graphics layer
+#include "mkvfix.h"      // mkvfix_mpv_tap: subtitle blocks from mpv's own download
 #include "tpk_egl.h"
 
 void nv_tpk40_etapa(const char *linha);
@@ -140,6 +142,8 @@ static struct {
   uint64_t (*render_context_update)(mpv_render_context *);
   int (*render_context_render)(mpv_render_context *, mpv_render_param *);
   void (*render_context_free)(mpv_render_context *);
+  int (*hook_add)(mpv_handle *, uint64_t, const char *, int);
+  int (*hook_continue)(mpv_handle *, uint64_t);
 } M;
 static int carregado;   // 0 not tried, 1 ok, -1 failed
 static char erroCarga[300];
@@ -178,6 +182,7 @@ static int carregar(void) {
   S(render_context_update, "mpv_render_context_update");
   S(render_context_render, "mpv_render_context_render");
   S(render_context_free, "mpv_render_context_free");
+  S(hook_add, "mpv_hook_add"); S(hook_continue, "mpv_hook_continue");
 #undef S
   if (!M.create || !M.initialize || !M.set_option_string || !M.command || !M.wait_event || !M.get_property ||
       !M.render_context_create || !M.render_context_render || !M.observe_property || !M.set_property_string) {
@@ -225,6 +230,14 @@ static int telaW = 1920, telaH = 1080;
 static unsigned abriuEmMs;
 static int prontoEnviado, tocandoEnviado;
 static char urlLog[160];
+/* The TV refused this file's video (S95C 07/12/2026, H.264 Hi10P: "prepare
+ * failed", the picture frozen at 0.9 s). mpv's log line "the TV refused this
+ * video" sets recusaPend; the event thread then reopens the file ONCE at the
+ * same point with mpv decoding the video itself (videoSoft ->
+ * MPV_ESPLUS_VIDEO=soft). That reopen's FILE_LOADED is not a new video for
+ * the app (recarregandoSoft): no new track list, no new events. */
+static atomic_int videoSoft, recusaPend, recarregandoSoft;
+static char urlAberta[8192];
 
 int video_mpv_ativo(void) { return atomic_load(&ativoSessao); }
 // One-line state for the lifecycle beat (tpk_vida.c), any thread.
@@ -344,6 +357,91 @@ static void listarFaixas(void) {
   nv_tpk_video_faixas_fim(selA, selS);
 }
 
+/* mpv's on_preloaded hook: the file's tracks are known and none is picked
+ * yet. The app's audio order (audioescolha.h: the remembered choice, then the
+ * preferred languages) picks the audio track NOW, so playback starts on it.
+ * It used to be switched after the start (S95C 07/12/2026: Japanese FLAC to
+ * English AAC half a second in, a 1.7 s stall). video_tpk.c runs the same
+ * order on the list later and finds it already chosen ("fica").
+ * The file's text subtitle tracks go to the subtitle tap here too, before mpv
+ * reads ahead. */
+static void antesDeEscolher(void) {
+  enum { MAXA = 32 };
+  mpv_node n;
+  AudioCand c[MAXA];
+  char rot[MAXA][128];
+  int64_t ids[MAXA];
+  uint64_t textos[MKVFIX_OCULTAS];
+  int nA = 0, nT = 0, o = 0, k = -1;
+  if (M.get_property(mpv, "track-list", MPV_FORMAT_NODE, &n) < 0) { logMpv("on_preloaded: no track list"); return; }
+  if (n.format == MPV_FORMAT_NODE_ARRAY) {
+    for (int i = 0; i < n.u.list->num; i++) {
+      mpv_node *t = &n.u.list->values[i];
+      const char *tipo = "", *lang = "", *codec = "", *title = "";
+      int64_t id = 0, src = 0, ch = 0; int ext = 0;
+      if (t->format != MPV_FORMAT_NODE_MAP) continue;
+      for (int q = 0; q < t->u.list->num; q++) {
+        const char *key = t->u.list->keys[q];
+        mpv_node *v = &t->u.list->values[q];
+        if (!strcmp(key, "type") && v->format == MPV_FORMAT_STRING) tipo = v->u.string;
+        else if (!strcmp(key, "lang") && v->format == MPV_FORMAT_STRING) lang = v->u.string;
+        else if (!strcmp(key, "codec") && v->format == MPV_FORMAT_STRING) codec = v->u.string;
+        else if (!strcmp(key, "title") && v->format == MPV_FORMAT_STRING) title = v->u.string;
+        else if (!strcmp(key, "id") && v->format == MPV_FORMAT_INT64) id = v->u.int64;
+        else if (!strcmp(key, "src-id") && v->format == MPV_FORMAT_INT64) src = v->u.int64;
+        else if (!strcmp(key, "demux-channel-count") && v->format == MPV_FORMAT_INT64) ch = v->u.int64;
+        else if (!strcmp(key, "external") && v->format == MPV_FORMAT_FLAG) ext = v->u.flag;
+      }
+      if (ext) continue;
+      if (!strcmp(tipo, "audio") && nA < MAXA) {
+        snprintf(rot[nA], sizeof rot[nA], "%s%s%s", title, title[0] ? " - " : "", codec);
+        c[nA].idioma = lang; c[nA].codec = codec; c[nA].rotulo = rot[nA]; c[nA].canais = (int)ch;
+        c[nA].dts = audioesc_dts_truehd(codec, rot[nA]);
+        c[nA].pode = 1;                 // mpv decodes every audio codec itself
+        c[nA].numero = (int)id - 1;     // the index the menu gets (nv_tpk_video_faixa)
+        ids[nA++] = id;
+      } else if (!strcmp(tipo, "sub") && src > 0 && nT < MKVFIX_OCULTAS &&
+                 (!strcmp(codec, "ass") || !strcmp(codec, "ssa") || !strcmp(codec, "subrip") ||
+                  !strcmp(codec, "webvtt") || !strcmp(codec, "text"))) {
+        textos[nT++] = (uint64_t)src;
+      }
+    }
+    if (nA) k = audioesc_escolher(c, nA, &o);
+    if (k >= 0) {
+      char s[24];
+      snprintf(s, sizeof s, "%lld", (long long)ids[k]);
+      prop("aid", s);
+      printf("[mpv] audio before playback (%s): track %lld %s, lang %s\n", audioesc_origem_nome(o),
+             (long long)ids[k], rot[k], c[k].idioma[0] ? c[k].idioma : "-");
+    } else {
+      prop("aid", "auto");   // the last file's pick is not this one's
+      printf("[mpv] audio before playback: the file's own pick (%d track(s), no rule matched)\n", nA);
+    }
+  }
+  M.free_node_contents(&n);
+  fflush(stdout);
+  mkvfix_mpv_ocultas(textos, nT);
+}
+
+// mpv's line "the TV refused this video": once per open, the same file again
+// at the same point, mpv decoding the video (event thread).
+static void bindNoPrincipal(void);
+static void recarregarSoft(void) {
+  char ini[32];
+  int ms = atomic_load(&posMs);
+  if (!urlAberta[0] || atomic_load(&videoSoft)) return;
+  if (ms <= 0) ms = ehResume ? resMs : iniMs;
+  atomic_store(&videoSoft, 1);
+  atomic_store(&recarregandoSoft, 1);
+  bindNoPrincipal();   // MPV_ESPLUS_VIDEO=soft for this open
+  snprintf(ini, sizeof ini, "%.3f", ms / 1000.0);
+  prop("start", ms > 0 ? ini : "none");
+  printf("[mpv] the TV refused this video: reopening at %.3f s, mpv decodes it\n", ms / 1000.0);
+  fflush(stdout);
+  etapa("note mpv-video-refused reopen at %d ms, mpv decodes", ms);
+  cmd("loadfile", urlAberta, "replace", NULL);
+}
+
 static void diagnosticoAberto(void) {
   static const char *const p[] = { "current-vo", "current-ao", "hwdec-current", "video-codec", "audio-codec-name",
                                    "video-params/pixelformat", "audio-params/format", "audio-params/channel-count",
@@ -378,6 +476,13 @@ static void *eventos(void *arg) {
             (strstr(m->text, "fontselect:") || strstr(m->text, "Loading font file")))
           break;
         printf("[mpv] %s/%s: %s", m->prefix, m->level, m->text);
+        if (strstr(m->text, "the TV refused this video") && !atomic_load(&videoSoft)) atomic_store(&recusaPend, 1);
+        break;
+      }
+      case MPV_EVENT_HOOK: {
+        mpv_event_hook *h = e->data;
+        if (!strcmp(h->name, "on_preloaded")) antesDeEscolher();
+        M.hook_continue(mpv, h->id);
         break;
       }
       case MPV_EVENT_START_FILE: etapa("ok mpv-start-file"); break;
@@ -386,6 +491,13 @@ static void *eventos(void *arg) {
         unsigned ms = (unsigned)(agora / 1000000LL) - abriuEmMs;
         M.get_property(mpv, "duration", MPV_FORMAT_DOUBLE, &d);
         atomic_store(&durMsA, (int)(d * 1000));
+        if (atomic_exchange(&recarregandoSoft, 0)) {
+          // The reopen after the TV refused the video: the same video for the app.
+          printf("[mpv] reopened with mpv decoding the video (%u ms since the open)\n", ms);
+          diagnosticoAberto();
+          subAtraso();
+          break;
+        }
         etapa("ok mpv-prepare file loaded in %u ms, duration %.1f s", ms, d);
         printf("[mpv] file loaded in %u ms (%s), duration %.1f s\n", ms, urlLog, d);
         diagnosticoAberto();
@@ -396,11 +508,15 @@ static void *eventos(void *arg) {
         break;
       }
       case MPV_EVENT_VIDEO_RECONFIG: {
+        // esplus = the TV's video plane; esplus-gl = the TV decodes, mpv draws;
+        // anything else (yuv420p10 for Hi10P...) = mpv decodes and draws.
         char *pf = M.get_property_string(mpv, "video-params/pixelformat");
-        int gl = pf && !strcmp(pf, "esplus-gl");
+        int gl = pf && strcmp(pf, "esplus") != 0;
         if (gl != atomic_load(&mpvDesenha)) {
           atomic_store(&mpvDesenha, gl);
-          printf("[mpv] video drawn by %s\n", gl ? "mpv (the TV decodes)" : "the TV's video plane");
+          printf("[mpv] video drawn by %s (%s)\n",
+                 !gl ? "the TV's video plane" : !strcmp(pf, "esplus-gl") ? "mpv (the TV decodes)" : "mpv (mpv decodes, software)",
+                 pf ? pf : "?");
           subAtraso();
         }
         if (pf) M.free(pf);
@@ -459,6 +575,7 @@ static void *eventos(void *arg) {
         if (M.event_name) printf("[mpv] event %s\n", M.event_name(e->event_id));
         break;
     }
+    if (atomic_exchange(&recusaPend, 0)) recarregarSoft();
     // Position: 25 times a second while playing (the subtitle and seek bar clock).
     if (tocandoEnviado && agora - ultPos >= 40000000LL) {
       double t = -1;
@@ -519,6 +636,13 @@ static int criarRender(void) {
   if (r < 0) { rc = NULL; return 0; }
   M.render_context_set_update_callback(rc, atualizou, NULL);
   gfx_estado_externo();
+  { // 10-bit video drawn by mpv (Hi10P): with 16-bit textures the GPU converts
+    // it; without, mpv converts each frame on the CPU first.
+    const char *ext = (const char *)glGetString(GL_EXTENSIONS);
+    printf("[mpv] GPU 16-bit textures (GL_EXT_texture_norm16, 10-bit video): %s\n",
+           !ext ? "unknown (no GL extension list)" : strstr(ext, "GL_EXT_texture_norm16") ? "yes" :
+           "no: 10-bit video is converted on the CPU");
+    fflush(stdout); }
   return 1;
 }
 
@@ -746,8 +870,16 @@ static void bindNoPrincipal(void) {
   setenv("MPV_ESPLUS_SERIAL", ajustes_mpv_serial() ? "1" : "0", 1);
   setenv("MPV_ESPLUS_SIZECHECK", ajustes_mpv_tamanho() ? "1" : "0", 1);
   { char pr[4]; snprintf(pr, sizeof pr, "%d", ajustes_mpv_probe()); setenv("MPV_ESPLUS_DECODED", pr, 1); }
-  setenv("MPV_ESPLUS_VIDEO", ajustes_mpv_video_gl() ? "gl" : "plane", 1);
+  // soft: this file is reopened after the TV refused its video (recusaTv):
+  // mpv decodes it.
+  setenv("MPV_ESPLUS_VIDEO", atomic_load(&videoSoft) ? "soft" : ajustes_mpv_video_gl() ? "gl" : "plane", 1);
   setenv("MPV_ESPLUS_GLBUF", ajustes_mpv_glbuf() == 1 ? "copy" : ajustes_mpv_glbuf() == 2 ? "scale" : "ref", 1);
+  setenv("MPV_ESPLUS_HDR10PLUS", ajustes_mpv_hdr10p() ? "1" : "0", 1);
+  // Subtitle blocks from the bytes mpv downloads (mkvfix.c), read by mpv at
+  // each open.
+  { char hex[32];
+    snprintf(hex, sizeof hex, "%lx", (unsigned long)(uintptr_t)mkvfix_mpv_tap);
+    setenv("MPV_STREAM_TAP", hex, 1); }
   legendaEnv();
 }
 
@@ -825,6 +957,9 @@ static int criar(void) {
   M.observe_property(mpv, OBS_H, "video-params/h", MPV_FORMAT_INT64);
   M.observe_property(mpv, OBS_SID, "sid", MPV_FORMAT_INT64);
   M.observe_property(mpv, OBS_DUR, "duration", MPV_FORMAT_DOUBLE);
+  // Before mpv picks the tracks: the app's audio order and the subtitle tap.
+  if (M.hook_add && M.hook_continue) M.hook_add(mpv, 0, "on_preloaded", 0);
+  else logMpv("mpv_hook_add missing: the audio track is picked after the start");
   if (pthread_create(&fioEventos, NULL, eventos, NULL) == 0) pthread_detach(fioEventos);
   snprintf(b, sizeof b, "%d", telaW);
   (void)b;
@@ -841,6 +976,9 @@ static void mAbrir(const char *url, const char *cab) {
   atomic_fetch_add(&geracao, 1);
   prontoEnviado = tocandoEnviado = 0; resPend = iniPend = 0; buscaAlvoMs = -1; ehResume = 0;
   atomic_store(&posMs, 0); atomic_store(&pausadoA, 0);
+  atomic_store(&videoSoft, 0); atomic_store(&recusaPend, 0); atomic_store(&recarregandoSoft, 0);
+  snprintf(urlAberta, sizeof urlAberta, "%s", url ? url : "");
+  mkvfix_mpv_tap_limpar();   // the subtitle tap starts over with this file
   if (!criar()) { nv_tpk_video_evento(EV_ERRO, -1, 2); return; }
   for (const char *p = cab ? cab : ""; *p;) {
     size_t n = strcspn(p, "\r\n");
@@ -872,12 +1010,15 @@ static void mAbrir(const char *url, const char *cab) {
   prop("mute", ehResume ? "yes" : "no");
   prop("pause", "no");
   prop("sid", "no");   // the app picks the subtitle (video_escolher_legenda)
-  if (ajustes_mpv_video_gl()) {
-    /* mpv draws the video: the cheapest GL path on a TV GPU (one bilinear
-     * pass from the TV's frame, no dither/deband/linear-light passes). */
+  {
+    /* Whenever mpv draws the video (mpv video output = mpv draws, or a video
+     * the TV refuses, Hi10P): the cheapest GL path on a TV GPU, one bilinear
+     * pass, no deband/linear-light passes. Dither stays (ordered, cheap):
+     * 10-bit video keeps its smooth gradients on the 8-bit screen. On the
+     * TV's video plane none of this runs (no GL filtering there). */
     static const char *const leve[][2] = {
       { "scale", "bilinear" }, { "dscale", "bilinear" }, { "cscale", "bilinear" },
-      { "dither-depth", "no" }, { "deband", "no" }, { "correct-downscaling", "no" },
+      { "dither-depth", "auto" }, { "dither", "ordered" }, { "deband", "no" }, { "correct-downscaling", "no" },
       { "linear-downscaling", "no" }, { "sigmoid-upscaling", "no" }, { "hdr-compute-peak", "no" },
     };
     for (size_t i = 0; i < sizeof leve / sizeof leve[0]; i++) prop(leve[i][0], leve[i][1]);
@@ -891,10 +1032,11 @@ static void mAbrir(const char *url, const char *cab) {
   { const char *u = url ? url : "";
     const char *q = strpbrk(u, "?#");
     snprintf(urlLog, sizeof urlLog, "%.*s%s", (int)(q ? (size_t)(q - u) : strlen(u)) > 120 ? 120 : (int)(q ? (size_t)(q - u) : strlen(u)), u, q ? "?..." : ""); }
-  printf("[mpv] open %s | settings: audio %s, cache %s, HDR10 info %s (not built yet), display bind %s, submit lock %s, struct check %s, frame probe %s, video %s, subtitles %s, ASS mode %d, window %s, %zu header bytes%s%s\n",
+  printf("[mpv] open %s | settings: audio %s, cache %s, HDR10 info %s (not built yet), HDR10+ from Dolby Vision %s, display bind %s, submit lock %s, struct check %s, frame probe %s, video %s, subtitles %s, ASS mode %d, window %s, %zu header bytes%s%s\n",
          urlLog, ajustes_mpv_audio() ? "Passthrough (NOT BUILT YET: stereo)" : "Stereo",
          cache == 0 ? "Small 32/8 MiB" : cache == 1 ? "Medium 64/16 MiB" : "mpv default (150/50)",
-         ajustes_mpv_hdr10() ? "On" : "Off", ajustes_mpv_bind_mpv() ? "mpv thread" : "main thread",
+         ajustes_mpv_hdr10() ? "On" : "Off", ajustes_mpv_hdr10p() ? "On (probe)" : "Off",
+         ajustes_mpv_bind_mpv() ? "mpv thread" : "main thread",
          ajustes_mpv_serial() ? "On" : "Off", ajustes_mpv_tamanho() ? "On" : "Off",
          ajustes_mpv_probe() == 1 ? "Frames + picture" : ajustes_mpv_probe() == 2 ? "Frames, no picture" : "Off",
          !ajustes_mpv_video_gl() ? "TV video plane" : ajustes_mpv_glbuf() == 1 ? "mpv draws (TV copies)" : ajustes_mpv_glbuf() == 2 ? "mpv draws (TV scales)" : "mpv draws (TV's own buffers)",

@@ -251,4 +251,12 @@ void mkvfix_adiantar_soltar(const char *porque);
 // ate 12 MiB que senao ficam ate o app fechar). A proxima abertura pede ao CDN.
 void mkvfix_memoria_soltar(const char *porque);
 
+// mpv engine (.tpk): mpv hands every read of the file here (MPV_STREAM_TAP),
+// and the subtitle blocks in it feed the harvest (mkvass relay) with no Range.
+// _ocultas: the file's text subtitle TrackNumbers (kept for a later pick);
+// _limpar: a new file. The tap runs on mpv's demuxer thread.
+void mkvfix_mpv_tap(int64_t pos, const void *b, int n);
+void mkvfix_mpv_ocultas(const uint64_t *num, int n);
+void mkvfix_mpv_tap_limpar(void);
+
 #endif

@@ -1377,6 +1377,49 @@ static void mtAlimentar(MfTap *t, const Sess *s, int64_t pos, const unsigned cha
     }
   }
 }
+
+/* MPV (owner 07/12/2026: "subtitles disappeared for a moment"). With the mpv
+ * engine the file does not pass through this relay: mpv downloads it itself,
+ * and the subtitle reader fetched every line a second time by Range, late
+ * after each seek (+0.5 to +2.3 s). mpv now hands each read here with its
+ * absolute position (MPV_STREAM_TAP, mpv demux.c) and the same tap walks it:
+ * the harvested track's blocks go to mkvass_relay_bloco, the file's other
+ * text tracks to mkvass_relay_antes. Runs on mpv's demuxer thread. */
+static pthread_mutex_t mpvTapTrava = PTHREAD_MUTEX_INITIALIZER;
+static MfTap mpvTap;
+static Sess mpvSess;   // only nOculta / numOculta (mtOculta) are read
+static long long mpvTapBytes, mpvTapLeituras;
+void mkvfix_mpv_tap(int64_t pos, const void *b, int n) {
+  if (!b || n <= 0) return;
+  pthread_mutex_lock(&mpvTapTrava);
+  mpvTapBytes += n; mpvTapLeituras++;
+  mtAlimentar(&mpvTap, &mpvSess, pos, (const unsigned char *)b, (size_t)n);
+  pthread_mutex_unlock(&mpvTapTrava);
+}
+// The file's text subtitle tracks (TrackNumbers): their blocks are kept for a
+// later pick. A new file: the walker starts over.
+void mkvfix_mpv_ocultas(const uint64_t *num, int n) {
+  pthread_mutex_lock(&mpvTapTrava);
+  if (n > MKVFIX_OCULTAS) n = MKVFIX_OCULTAS;
+  mpvSess.nOculta = 0;
+  for (int i = 0; i < n; i++) if (num[i]) mpvSess.numOculta[mpvSess.nOculta++] = num[i];
+  mpvTap.ligado = 0;
+  pthread_mutex_unlock(&mpvTapTrava);
+  printf("[mkvass] mpv tap: %d text subtitle track(s) read from mpv's own download\n", mpvSess.nOculta);
+  fflush(stdout);
+}
+void mkvfix_mpv_tap_limpar(void) {
+  long long b, l;
+  pthread_mutex_lock(&mpvTapTrava);
+  b = mpvTapBytes; l = mpvTapLeituras;
+  free(mpvTap.buf);
+  memset(&mpvTap, 0, sizeof mpvTap);
+  mpvSess.nOculta = 0;
+  mpvTapBytes = mpvTapLeituras = 0;
+  pthread_mutex_unlock(&mpvTapTrava);
+  mkvass_relay_antes_limpar();
+  if (l) { printf("[mkvass] mpv tap: %lld reads, %lld MB seen in the last file\n", l, b >> 20); fflush(stdout); }
+}
 #endif
 
 typedef struct {
