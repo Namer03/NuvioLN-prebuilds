@@ -1339,14 +1339,13 @@ static void mAbrir(const char *url, const char *cab) {
   prop("mute", ehResume ? "yes" : "no");
   prop("pause", "no");
   prop("sid", "no");   // the app picks the subtitle (video_escolher_legenda)
-  // mpv's own video decoder (Hi10P, a video the TV refuses): 6 frame threads
-  // on the 4 cores. With 4, fast motion and the catch-up after an open or a
-  // jump dropped frames while the TV still had most of a core idle (S95C
-  // 2026-12-08: 306-347 % of 400 busy, each decode thread 33-56 %): each
-  // H.264 frame waits on the rows of the one before, so 4 threads cannot
-  // keep 4 cores full. Two more pictures in flight, about 15-20 MB. (The old
-  // stall "after Requesting 5 threads" was direct rendering, off below.)
-  prop("vd-lavc-threads", "6");
+  // mpv's own video decoder (Hi10P, a video the TV refuses): 4 frame threads
+  // on the 4 cores. 6 was tried (S95C 2026-12-08): fast motion got better but
+  // normal scenes dropped frames. The two extra pictures in flight push the
+  // TV's free memory lower, the kernel then spends 1-3 cores reclaiming
+  // (kernel "system" 193-279 % with 64-107 MB free) and the whole TV sits at
+  // 350-399 % of 400. Memory, not threads, is the limit here.
+  prop("vd-lavc-threads", "4");
   // No direct rendering: with it mpv's decoder asks this app's drawing thread
   // for every picture's buffer, and that thread answers only while the video
   // is on screen. Hi10P hung on its first picture during the load and froze
