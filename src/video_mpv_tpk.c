@@ -1150,8 +1150,9 @@ static void bindNoPrincipal(void) {
   // Hi10P (10-bit H.264, decoded by mpv on the CPU): no deblocking, read by
   // mpv's vd_lavc at the first picture. FFmpeg has no 32-bit Arm NEON for
   // 10-bit H.264, and four cores fell to 10-14 fps in busy scenes (S95C
-  // 2026-12-08). Until that NEON exists; then back to "nonref" like the rest.
-  setenv("MPV_NV_HI10_NODEBLOCK", "1", 1);
+  // 2026-12-08). The "Hi10P deblocking" setting (Off by default) turns it
+  // back on. Until that NEON exists; then back to "nonref" like the rest.
+  setenv("MPV_NV_HI10_NODEBLOCK", ajustes_mpv_deblock() ? "0" : "1", 1);
   setenv("MPV_ESPLUS_AUDIO", ajustes_mpv_audio() ? "surround" : "stereo", 1);
   // Subtitle blocks from the bytes mpv downloads (mkvfix.c), read by mpv at
   // each open.
@@ -1387,10 +1388,10 @@ static void mAbrir(const char *url, const char *cab) {
   { const char *u = url ? url : "";
     const char *q = strpbrk(u, "?#");
     snprintf(urlLog, sizeof urlLog, "%.*s%s", (int)(q ? (size_t)(q - u) : strlen(u)) > 120 ? 120 : (int)(q ? (size_t)(q - u) : strlen(u)), u, q ? "?..." : ""); }
-  printf("[mpv] open %s | settings: audio %s, cache %s, HDR10 info %s (not built yet), HDR10+ from Dolby Vision %s, display bind %s, submit lock %s, struct check %s, frame probe %s, video %s, subtitles %s, ASS mode %d, window %s, %zu header bytes%s%s\n",
+  printf("[mpv] open %s | settings: audio %s, cache %s, HDR10 info %s (not built yet), HDR10+ from Dolby Vision %s, Hi10P deblocking %s, display bind %s, submit lock %s, struct check %s, frame probe %s, video %s, subtitles %s, ASS mode %d, window %s, %zu header bytes%s%s\n",
          urlLog, ajustes_mpv_audio() ? "Surround (lossless PCM)" : "Stereo",
          cache == 0 ? "Small 32/8 MiB" : cache == 1 ? "Medium 64/16 MiB" : "mpv default (150/50)",
-         ajustes_mpv_hdr10() ? "On" : "Off", ajustes_mpv_hdr10p() ? "On (probe)" : "Off",
+         ajustes_mpv_hdr10() ? "On" : "Off", ajustes_mpv_hdr10p() ? "On (probe)" : "Off", ajustes_mpv_deblock() ? "On" : "Off",
          ajustes_mpv_bind_mpv() ? "mpv thread" : "main thread",
          ajustes_mpv_serial() ? "On" : "Off", ajustes_mpv_tamanho() ? "On" : "Off",
          ajustes_mpv_probe() == 1 ? "Frames + picture" : ajustes_mpv_probe() == 2 ? "Frames, no picture" : "Off",

@@ -801,10 +801,11 @@ typedef enum {
   // 1 Frames + picture / 2 Frames, no picture (test only); mpv video output
   // 0 TV video plane / 1 mpv draws (SDR); mpv frame buffers 0 TV's own
   // (REFERENCE) / 1 TV copies / 2 TV scales; HDR10+ from Dolby Vision 0 Off /
-  // 1 On (probe). LOCAL, append-only.
+  // 1 On (probe); Hi10P deblocking 0 Off (faster) / 1 On. LOCAL, append-only.
   AJ_MPV_MOTOR, AJ_MPV_AUDIO, AJ_MPV_CACHE, AJ_MPV_HDR10, AJ_MPV_BIND, AJ_JANELA_MODO,
   AJ_MPV_SERIAL, AJ_MPV_TAMANHO, AJ_MPV_PROBE, AJ_MPV_VIDEO, AJ_MPV_GLBUF,
   AJ_MPV_HDR10P,
+  AJ_MPV_DEBLOCK,
   AJ_N
 } OpcaoId;
 _Static_assert(DEBRID_RD == 0 && DEBRID_TB == 1 && DEBRID_PM == 2 && DEBRID_AD == 3,
@@ -881,6 +882,7 @@ static const char *V_MPV_BIND[] = { "mpv thread", "Main thread" };
 static const char *V_MPV_LIGA[] = { "Off", "On" };
 static const char *V_MPV_PROBE[] = { "Off", "Frames + picture", "Frames, no picture" };
 static const char *V_MPV_VIDEO[] = { "TV video plane", "mpv draws (SDR)" };
+static const char *V_MPV_DEBLOCK[] = { "Off (faster)", "On (full quality)" };
 static const char *V_MPV_GLBUF[] = { "TV's own buffers", "TV copies", "TV scales to 1080p" };
 static const char *V_JANELA_MODO[] = { "Opaque + video", "Translucent" };
 static const char *V_LIGA_AUTO[] = { "Ligado", "Desligado", "Automático" };
@@ -2049,6 +2051,7 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("mpv video output", V_MPV_VIDEO, 2),     // local: mpvVideoLocal (test)
   ESC("mpv frame buffers", V_MPV_GLBUF, 3),    // local: mpvFrameBufLocal (test)
   ESC("HDR10+ from Dolby Vision", V_MPV_LIGA, 2),   // local: mpvHdr10pLocal (probe)
+  ESC("Hi10P deblocking", V_MPV_DEBLOCK, 2),   // local: mpvHi10DeblockLocal
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -2428,7 +2431,7 @@ static const char *CHAVE[] = {
   "mpvBindLocal",   /* was mpvDisplayBindLocal (0 Main thread): new key, everyone starts on mpv thread */
   "windowModeLocal", "mpvSerialLocal", "mpvSizeCheckLocal",
   "mpvProbeLocal", "mpvVideoLocal", "mpvFrameBufLocal",
-  "mpvHdr10pLocal",
+  "mpvHdr10pLocal", "mpvHi10DeblockLocal",
 };
 // QUATRO VETORES PARALELOS indexados pelo mesmo enum AJ_*: OPCOES, CHAVE,
 // valor e as secoes. OPCOES ja e declarado [AJ_N], e `valor` aceita inicializacao
@@ -3250,6 +3253,7 @@ int ajustes_mpv_probe(void) { int v = valor[AJ_MPV_PROBE]; return v < 0 || v > 2
 int ajustes_mpv_video_gl(void) { return valor[AJ_MPV_VIDEO] == 1; }
 int ajustes_mpv_glbuf(void) { int v = valor[AJ_MPV_GLBUF]; return v < 0 || v > 2 ? 0 : v; }
 int ajustes_mpv_hdr10p(void) { return valor[AJ_MPV_HDR10P] == 1; }
+int ajustes_mpv_deblock(void) { return valor[AJ_MPV_DEBLOCK] == 1; }   // 1 = Hi10P keeps deblocking
 int ajustes_janela_translucida(void) { return valor[AJ_JANELA_MODO] == 1; }
 // The own-window host reads data/janela-modo.txt before the app runs (tpk_janela.c).
 static void ajJanelaModoGravar(void) {
@@ -3537,7 +3541,7 @@ static int ajOpcaoDisponivel(int op) {
   if (op == AJ_FONTE_PRECARREGAR || op == AJ_TUNNELING || op == AJ_QUADROS_TAXA) return 0;
   if (op == AJ_MINI_QUALIDADE || op == AJ_MINI_DECODER) return 0;
 #endif
-  if (op >= AJ_MPV_MOTOR && op <= AJ_MPV_HDR10P) return ajMpvVisivel(op);
+  if (op >= AJ_MPV_MOTOR && op <= AJ_MPV_DEBLOCK) return ajMpvVisivel(op);
 #ifndef NV_TOUCH_UI
   if (op == AJ_INTERFACE_MODO) return 0;
 #endif
@@ -6680,7 +6684,7 @@ static int somenteDesteAparelho(int op) {
     case AJ_TUNNELING:     /* Hardware playback capabilities belong to this device. */
     case AJ_QUADROS_TAXA:  /* the display modes belong to this panel */
     case AJ_MINI_QUALIDADE: case AJ_MINI_DECODER: /* thumbnails made on this device */
-    case AJ_MPV_MOTOR: case AJ_MPV_AUDIO: case AJ_MPV_CACHE: case AJ_MPV_HDR10: case AJ_MPV_BIND: case AJ_JANELA_MODO: case AJ_MPV_SERIAL: case AJ_MPV_TAMANHO: case AJ_MPV_PROBE: case AJ_MPV_VIDEO: case AJ_MPV_GLBUF: case AJ_MPV_HDR10P: /* this TV's player test */
+    case AJ_MPV_MOTOR: case AJ_MPV_AUDIO: case AJ_MPV_CACHE: case AJ_MPV_HDR10: case AJ_MPV_BIND: case AJ_JANELA_MODO: case AJ_MPV_SERIAL: case AJ_MPV_TAMANHO: case AJ_MPV_PROBE: case AJ_MPV_VIDEO: case AJ_MPV_GLBUF: case AJ_MPV_HDR10P: case AJ_MPV_DEBLOCK: /* this TV's player test */
     case AJ_HDR_INTERFACE: /* HDR output belongs to this panel. */
     case AJ_HDR_UI:         /* o painel e desta TV */
     case AJ_LEG_SYNC_AUTO: /* escolha local desta TV */
@@ -6765,7 +6769,7 @@ static int soNaTv(int op) {
     case AJ_INTERFACE_MODO: case AJ_MIC_BUSCA: case AJ_TECLADO_ANDROID:
     case AJ_TUNNELING: case AJ_QUADROS_TAXA: case AJ_HDR_INTERFACE: case AJ_HDR_UI: case AJ_LEG_SYNC_AUTO:
     case AJ_MINI_QUALIDADE: case AJ_MINI_DECODER:
-    case AJ_MPV_MOTOR: case AJ_MPV_AUDIO: case AJ_MPV_CACHE: case AJ_MPV_HDR10: case AJ_MPV_BIND: case AJ_JANELA_MODO: case AJ_MPV_SERIAL: case AJ_MPV_TAMANHO: case AJ_MPV_PROBE: case AJ_MPV_VIDEO: case AJ_MPV_GLBUF: case AJ_MPV_HDR10P:
+    case AJ_MPV_MOTOR: case AJ_MPV_AUDIO: case AJ_MPV_CACHE: case AJ_MPV_HDR10: case AJ_MPV_BIND: case AJ_JANELA_MODO: case AJ_MPV_SERIAL: case AJ_MPV_TAMANHO: case AJ_MPV_PROBE: case AJ_MPV_VIDEO: case AJ_MPV_GLBUF: case AJ_MPV_HDR10P: case AJ_MPV_DEBLOCK:
     case AJ_PLAYER_EXTERNO: case AJ_PLAYER_ANIME: case AJ_VIDRO_QUALIDADE:
     case AJ_DET_SO_CINEMETA: case AJ_BUSCA_CINEMETA:
     case AJ_FONTE_MANUAL: case AJ_FONTE_AUTO: case AJ_FONTE_REPOR: case AJ_FONTE_TEXTO: case AJ_FONTE_PRAZO:
@@ -7387,7 +7391,7 @@ static int foraDestaPlataforma(int op) {
   if (op == AJ_FONTE_PRECARREGAR || op == AJ_LEG_SYNC_AUDIO || op == AJ_LEG_SYNC_AUDIO_MOVEL || op == AJ_TUNNELING || op == AJ_QUADROS_TAXA) return 1;
   if (op == AJ_MINI_QUALIDADE || op == AJ_MINI_DECODER) return 1;
 #endif
-  if (op >= AJ_MPV_MOTOR && op <= AJ_MPV_HDR10P && !ajMpvVisivel(op)) return 1;
+  if (op >= AJ_MPV_MOTOR && op <= AJ_MPV_DEBLOCK && !ajMpvVisivel(op)) return 1;
 #ifndef NV_TB_QUEIMA
   // TorBox burn-in plays TorBox's HLS on the native players only (tbburn.h).
   if (op == AJ_TB_PLANO || op == AJ_LEG_QUEIMAR || op == AJ_TB_AUDIO) return 1;
@@ -8735,6 +8739,7 @@ static const char *ajudaOpcaoBase(int op) {
     case AJ_MPV_SERIAL: return "Off: mpv feeds the TV's decoder as in KhooLy's original. On: seeking, track changes and closing wait for packets still being sent, one seek at a time. Try On if seeking or changing tracks crashes. Applies when the next video opens.";
     case AJ_MPV_TAMANHO: return "On: mpv refuses the TV's decoder when its data layout differs from mpv's. Off: KhooLy's original. The sizes are logged either way. Restart the app to apply.";
     case AJ_MPV_VIDEO: return "Test. mpv draws the video: the TV decodes, mpv draws each picture with its subtitles in the same frame, so they stay in sync without Picture sync. SDR only: HDR videos stay on the TV video plane. The TV's picture processing (upscaling, motion) does not apply. Applies when the next video opens.";
+    case AJ_MPV_DEBLOCK: return "Hi10P (10-bit H.264) is decoded by mpv on the TV's processor, which has no hardware help for it on this TV. Off (faster): mpv skips the deblocking filter on Hi10P, so busy scenes keep up; edges between compression blocks can show a little in dark scenes and gradients. On (full quality): the filter runs as encoded; busy scenes may drop frames. Other videos are not affected. Applies when the next video opens.";
     case AJ_MPV_HDR10P: return "Probe. Dolby Vision videos (profiles 7 and 8) on the TV video plane: each scene's brightness data from Dolby Vision is sent to the TV as HDR10+, so the TV tone-maps scene by scene. Check the TV's own info banner for HDR10+. Applies when the next video opens.";
     case AJ_MPV_GLBUF: return "Only with mpv video output = mpv draws. TV's own buffers: no copy (the default). TV copies / TV scales to 1080p: try these if the picture stutters or freezes. Applies when the next video opens.";
     case AJ_MPV_PROBE: return "Test only. mpv asks the TV's player to hand each decoded video frame back and logs what comes back: size, rate, timing, the player's render time offset, and whether one frame can be turned into a GL texture. Frames + picture: the video plane still shows the picture. Frames, no picture: the plane is not used, so the picture stays black. Applies when the next video opens.";

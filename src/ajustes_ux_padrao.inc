@@ -415,3 +415,4 @@
   0, // mpvFrameBufLocal: TV's own buffers (REFERENCE)
   0, // mpvHdr10pLocal: Off
 
+  0, // mpvHi10DeblockLocal: Off (faster)

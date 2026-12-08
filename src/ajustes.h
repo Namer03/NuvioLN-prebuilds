@@ -138,6 +138,7 @@ int ajustes_mpv_probe(void);      // MPV_ESPLUS_DECODED: 0 off, 1 frames + pictu
 int ajustes_mpv_video_gl(void);   // MPV_ESPLUS_VIDEO=gl: mpv draws the video (SDR)
 int ajustes_mpv_glbuf(void);      // MPV_ESPLUS_GLBUF: 0 ref, 1 copy, 2 scale
 int ajustes_mpv_hdr10p(void);     // MPV_ESPLUS_HDR10PLUS: Dolby Vision -> HDR10+ (probe)
+int ajustes_mpv_deblock(void);    // 1 = Hi10P keeps deblocking (MPV_NV_HI10_NODEBLOCK=0)
 int ajustes_janela_translucida(void);
 int ajustes_hdr_interface(void); // Experimental Android HDR output; default off.
 int ajustes_hdr_ui(void);   // #205: 1 = Automatico (padrao), 0 = Desligado
