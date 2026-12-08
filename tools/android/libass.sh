@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# libass for the Android .apk: Laskco/mpvNova-libass 6dc26f5d55 +
-# tools/android/libass-nv/libass-nv-6dc26f5d55.patch (our libass-nv + KhooLy's
-# libass work, the same libass as Nuvio's and Fluxa's libmpv; see the README
-# there) with tools/tpk/libass-hybrid/cflags + -DASS_NO_ANDROID_FONTS, with
-# fribidi and HarfBuzz, static, per ABI.
+# libass for the Android .apk: the same hybrid libass as the .tpk
+# (Laskco/mpvNova-libass at tools/tpk.sh's NOVA_REV + tools/tpk/libass-hybrid/
+# hybrid.patch + its cflags), with fribidi and HarfBuzz, static, per ABI.
 #
 # FreeType is NOT built here. libmain.so already carries the FreeType that
 # SDL2_ttf vendors (SDL2_ttf-2.22.0/external/freetype, built by the app's
@@ -18,7 +16,7 @@
 #   arm64: libass's own aarch64 asm.
 #
 # Out: $CACHE/prefix/<abi>/libass/{lib,include}. Idempotent per ABI: the stamp
-# is NOVA_REV + the patch + cflags + this script + the NDK.
+# is NOVA_REV + hybrid.patch + cflags + this script + the NDK.
 # Use: bash tools/android/libass.sh [abi...]   FORCAR=1 rebuilds.
 # NV_ANDROID_LIBASS_HOST=1 builds for this computer instead (script check only).
 set -euo pipefail
@@ -27,8 +25,8 @@ RAIZ="$PWD"
 
 FRIBIDI_V=1.0.16
 HB_V=10.4.0
-NOVA_REV=6dc26f5d55be50c23ad2fac714b3cff865a1e922
-ASS_PATCH=tools/android/libass-nv/libass-nv-6dc26f5d55.patch
+NOVA_REV=$(sed -n 's/^NOVA_REV=\([0-9a-f]*\).*/\1/p' tools/tpk.sh | head -1)
+[ -n "$NOVA_REV" ] || { echo "libass.sh: NOVA_REV not found in tools/tpk.sh" >&2; exit 1; }
 
 CACHE="${NUVIO_ANDROID_CACHE:-$HOME/.cache/nuvio-android}"
 SRC="$CACHE/src"; PREFIX="$CACHE/prefix"
@@ -67,7 +65,7 @@ baixar "harfbuzz-$HB_V.tar.xz" "https://github.com/harfbuzz/harfbuzz/releases/do
   { curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors "https://github.com/Laskco/mpvNova-libass/archive/$NOVA_REV.tar.gz" -o "$SRC/nova.part" &&
     mv "$SRC/nova.part" "$SRC/mpvNova-libass-$NOVA_REV.tar.gz"; }
 
-STAMP=$( { echo "$NOVA_REV $FRIBIDI_V $HB_V $NDKSIG"; cat "$ASS_PATCH" tools/tpk/libass-hybrid/cflags "${BASH_SOURCE[0]}"; } |
+STAMP=$( { echo "$NOVA_REV $FRIBIDI_V $HB_V $NDKSIG"; cat tools/tpk/libass-hybrid/hybrid.patch tools/tpk/libass-hybrid/cflags "${BASH_SOURCE[0]}"; } |
   { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)
 
 for abi in "${ABIS[@]}"; do
@@ -75,7 +73,7 @@ for abi in "${ABIS[@]}"; do
   if [ "${FORCAR:-0}" != 1 ] && [ "$(cat "$P/.stamp" 2>/dev/null)" = "$STAMP" ] && [ -f "$P/lib/libass.a" ]; then
     echo ">> libass $abi: up to date"; continue
   fi
-  echo ">> libass $abi: mpvNova-libass ${NOVA_REV:0:8} + libass-nv"
+  echo ">> libass $abi: mpvNova-libass ${NOVA_REV:0:8} + hybrid.patch"
   rm -rf "$P"; mkdir -p "$P/lib/pkgconfig" "$P/include"
   W=$(mktemp -d "${TMPDIR:-/tmp}/nv-libass-$abi.XXXXXX")
   trap 'rm -rf "$W"' EXIT
@@ -132,13 +130,12 @@ Libs: -L\${prefix}/lib -lharfbuzz
 Cflags: -I\${prefix}/include/harfbuzz
 PC
 
-  # libass (the hybrid's cflags; -mtune only on ARM). No system font
-  # matching: assrender.c brings the fonts (ASS_NO_ANDROID_FONTS).
-  NVCF="$(tr -d '\n' < tools/tpk/libass-hybrid/cflags) -DASS_NO_ANDROID_FONTS"
+  # libass hybrid (the .tpk's tree, patch and cflags; -mtune only on ARM).
+  NVCF=$(tr -d '\n' < tools/tpk/libass-hybrid/cflags)
   [ "$HOSTMODE" = 1 ] && NVCF=$(printf '%s' "$NVCF" | sed 's/-mtune=[^ ]*//')
   mkdir -p "$W/ass"
   tar xzf "$SRC/mpvNova-libass-$NOVA_REV.tar.gz" -C "$W/ass" --strip-components=1
-  patch -d "$W/ass" -p1 -s --forward < "$ASS_PATCH" || { echo "libass.sh: libass-nv patch failed" >&2; exit 1; }
+  patch -d "$W/ass" -p1 -s --forward < tools/tpk/libass-hybrid/hybrid.patch || { echo "libass.sh: hybrid patch failed" >&2; exit 1; }
   ( cd "$W/ass" && ./autogen.sh >/dev/null 2>&1 ) || { echo "libass.sh: autogen failed" >&2; exit 1; }
   ( cd "$W/ass" && CC="$CC" AR="$AR" RANLIB="$RANLIB" CFLAGS="$ABICF $NVCF" \
       CPPFLAGS="-I$P/include" LDFLAGS="-L$P/lib" \

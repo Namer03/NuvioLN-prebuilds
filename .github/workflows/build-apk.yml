@@ -28,7 +28,6 @@ on:
       - "rust/**"
       - "deploy/app/**"
       - "tools/tpk/libass-hybrid/**"
-      - "tools/android/libass-nv/**"
       - "tools/p2p-motor/**"
       - ".github/workflows/build-apk.yml"
   workflow_dispatch:
@@ -102,7 +101,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.NUVIO_ANDROID_CACHE }}
-          key: apk-deps-${{ env.NDK_VERSION }}-${{ hashFiles('tools/android/deps.sh', 'tools/android/ffmpeg-android.sh', 'tools/android/ffmpeg-jni/**', 'tools/android/ffmpeg-miniaturas.sh', 'tools/android/libass.sh', 'tools/android/libass-nv/**', 'tools/tpk/libass-hybrid/hybrid.patch', 'tools/tpk/libass-hybrid/cflags') }}
+          key: apk-deps-${{ env.NDK_VERSION }}-${{ hashFiles('tools/android/deps.sh', 'tools/android/ffmpeg-android.sh', 'tools/android/ffmpeg-jni/**', 'tools/android/ffmpeg-miniaturas.sh', 'tools/android/libass.sh', 'tools/tpk/libass-hybrid/hybrid.patch', 'tools/tpk/libass-hybrid/cflags') }}
           restore-keys: |
             apk-deps-${{ env.NDK_VERSION }}-
 
@@ -164,7 +163,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ env.NUVIO_ANDROID_CACHE }}
-          key: apk-deps-${{ env.NDK_VERSION }}-${{ hashFiles('tools/android/deps.sh', 'tools/android/ffmpeg-android.sh', 'tools/android/ffmpeg-jni/**', 'tools/android/ffmpeg-miniaturas.sh', 'tools/android/libass.sh', 'tools/android/libass-nv/**', 'tools/tpk/libass-hybrid/hybrid.patch', 'tools/tpk/libass-hybrid/cflags') }}
+          key: apk-deps-${{ env.NDK_VERSION }}-${{ hashFiles('tools/android/deps.sh', 'tools/android/ffmpeg-android.sh', 'tools/android/ffmpeg-jni/**', 'tools/android/ffmpeg-miniaturas.sh', 'tools/android/libass.sh', 'tools/tpk/libass-hybrid/hybrid.patch', 'tools/tpk/libass-hybrid/cflags') }}
 
       # Proof the subtitle engine is inside both libmain.so of every APK.
       - name: Check libass in libmain.so
