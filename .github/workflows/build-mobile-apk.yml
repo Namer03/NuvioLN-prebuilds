@@ -33,9 +33,11 @@ on:
         description: "Repository to build"
         default: "Namer03/NuvioMobile"
 
+# A new run waits for the one before it instead of cancelling it, so the
+# finished run still saves the Gradle cache.
 concurrency:
   group: build-mobile-apk-${{ github.ref }}-${{ inputs.ref || 'feat/android-auto' }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -83,8 +85,18 @@ jobs:
             echo "::warning::no LOCAL_PROPERTIES secret: the APK has no server keys (test build only)"
           fi
 
+      # One retry: the Gradle plugin portal / Maven sometimes fail a download
+      # ("Plugin ... was not found"), which a second try fixes.
       - name: Build fullDebug APK
-        run: ./gradlew :androidApp:assembleFullDebug -Pnuvio.android.distribution=full -Pnuvio.ios.distribution=appstore --stacktrace
+        run: |
+          build() {
+            ./gradlew :androidApp:assembleFullDebug -Pnuvio.android.distribution=full -Pnuvio.ios.distribution=appstore --stacktrace "$@"
+          }
+          if ! build; then
+            echo "::warning::build failed, retrying once in 30 s with --refresh-dependencies"
+            sleep 30
+            build --refresh-dependencies
+          fi
 
       - name: Name the APK
         id: apk
