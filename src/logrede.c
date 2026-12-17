@@ -388,6 +388,66 @@ static void atender(int c) {
   pthread_mutex_lock(&trava);
   snprintf(arq, sizeof arq, "%s", arqLog);
   pthread_mutex_unlock(&trava);
+  /* /ass-lib/: read-only copy of Samsung's player library (and its
+   * libplusplayer siblings) so users can send it without root.
+   * "/ass-lib/" = list, "/ass-lib/<name>" = the file. Names only, no paths. */
+  if (!strncmp(caminho, "/ass-lib", 8)) {
+    static const char *const DIRS[] = { "/usr/lib", "/lib", "/usr/lib/tv", "/prd/usr/lib", "/prd/lib", NULL };
+    char nome[128], f[600];
+    const char *q = strchr(caminho, '?');
+    size_t l = q ? (size_t)(q - caminho) : strlen(caminho);
+    struct stat st;
+    int i;
+    if (l <= 9) {
+      char lista[4096];
+      size_t o = (size_t)snprintf(lista, sizeof lista, "Player libraries on this TV (open /ass-lib/<name> to download):\n");
+      static const char *const NOMES[] = { "libesplusplayer.so", "libplusplayer.so", "libplusplayercore_tvplus.so",
+                                           "libtrackrenderer.so", "libmixer.so", NULL };
+      int j;
+      for (j = 0; NOMES[j]; j++)
+        for (i = 0; DIRS[i] && o + 300 < sizeof lista; i++) {
+          snprintf(f, sizeof f, "%s/%s", DIRS[i], NOMES[j]);
+          if (!stat(f, &st) && S_ISREG(st.st_mode))
+            o += (size_t)snprintf(lista + o, sizeof lista - o, "%s  %lu bytes  readable=%s\n", f,
+                                  (unsigned long)st.st_size, access(f, R_OK) ? "no" : "yes");
+        }
+      responderTexto(c, 200, "text/plain; charset=utf-8", NULL, lista, o);
+      return;
+    }
+    if (l - 9 >= sizeof nome) { responderTexto(c, 404, "text/plain", NULL, "", 0); return; }
+    memcpy(nome, caminho + 9, l - 9); nome[l - 9] = 0;
+    if (strchr(nome, '/') || strstr(nome, "..") || !strstr(nome, ".so") ||
+        (strncmp(nome, "libesplusplayer", 15) && strncmp(nome, "libplusplayer", 13) &&
+         strncmp(nome, "libtrackrenderer", 16) && strncmp(nome, "libmixer", 8))) {
+      responderTexto(c, 403, "text/plain", NULL, "not allowed\n", 12);
+      return;
+    }
+    for (i = 0; DIRS[i]; i++) {
+      snprintf(f, sizeof f, "%s/%s", DIRS[i], nome);
+      if (!stat(f, &st) && S_ISREG(st.st_mode)) break;
+    }
+    if (!DIRS[i]) { responderTexto(c, 404, "text/plain", NULL, "not found\n", 10); return; }
+    { int fd = open(f, O_RDONLY);
+      char cab[512], buf[65536];
+      int k2;
+      ssize_t r;
+      if (fd < 0 || fstat(fd, &st)) {
+        char m[200];
+        int e = errno, km = snprintf(m, sizeof m, "cannot read %s: %s\n", f, strerror(e));
+        if (fd >= 0) close(fd);
+        printf("[logrede] ass-lib %s refused: %s\n", f, strerror(e)); fflush(stdout);
+        responderTexto(c, 403, "text/plain; charset=utf-8", NULL, m, (size_t)km);
+        return;
+      }
+      printf("[logrede] ass-lib sending %s (%lu bytes)\n", f, (unsigned long)st.st_size); fflush(stdout);
+      k2 = snprintf(cab, sizeof cab, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %lu\r\n"
+                    "Content-Disposition: attachment; filename=\"%s\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                    (unsigned long)st.st_size, nome);
+      if (enviarTudo(c, cab, (size_t)k2) == 0)
+        while ((r = read(fd, buf, sizeof buf)) > 0) if (enviarTudo(c, buf, (size_t)r)) break;
+      close(fd); }
+    return;
+  }
   if (!strcmp(caminho, "/") || !strcmp(caminho, "/log") || !strcmp(caminho, "/log/")) {
     responderTexto(c, 200, "text/html; charset=utf-8", NULL, PAGINA, sizeof PAGINA - 1);
     return;
