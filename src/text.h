@@ -229,6 +229,10 @@ typedef enum {
   // Plus Jakarta Sans (owner 14/11/2026): Stremio's font, the subtitle default.
   // Appended: the IDs above are saved in existing data.
   TXT_FAMILIA_JAKARTA,
+  // Vazirmatn and Parastoo (owner 21/12/2026): Persian faces with Latin too.
+  // Parastoo is the default face for Persian subtitles (plainass.c).
+  TXT_FAMILIA_VAZIRMATN,
+  TXT_FAMILIA_PARASTOO,
   TXT_FAMILIA_N,
   // Imported identities; never persisted as bundled family IDs.
   TXT_FAMILIA_IMPORTADA1 = 100, TXT_FAMILIA_IMPORTADA2, TXT_FAMILIA_IMPORTADA_UI

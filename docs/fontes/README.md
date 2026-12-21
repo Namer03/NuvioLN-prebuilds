@@ -78,3 +78,20 @@ Arabic UI prefers bundled **Noto Sans Arabic 2.009**, before TV system Naskh fon
 | Arquivo | Bytes | SHA-256 |
 |---|---:|---|
 | `NotoNaskhArabic-Subset.ttf` (fallback) | 90372 | `a43af24c9307d838d89593fc86342ab024973ffa0d7f71bac76849afe2ce5675` |
+
+## Vazirmatn e Parastoo (persa, 21/12/2026)
+
+Owner 21/12/2026: both added; Parastoo is the default face for Persian subtitles. A plain subtitle (SRT, or an ASS line whose font is missing) with at least 3 letters only Persian uses (پ چ ژ گ ک ی) draws its Arabic-script runs in Parastoo at 155 % (alef 0.384 of its win height); Arabic keeps Noto Naskh Arabic at 150 %. Both are also offered as subtitle and interface families; picking one in Subtitles > Style draws the Persian/Arabic runs in it.
+
+- Source: the owner's upload (Google Fonts packages), static files. Parastoo 3.000, Vazirmatn 33.003. Regular (400), Medium (500), Bold (700); the other weights are not used by any setting.
+- Licence: SIL OFL 1.1, `deploy/app/fonts/Parastoo-OFL.txt`, `deploy/app/fonts/Vazirmatn-OFL.txt`.
+- Win ascent + descent: Parastoo 1.460 em (emMil 685), Vazirmatn 1.709 em (emMil 585). Vazirmatn has 213 Presentation Forms (the UI shaper's lam-alef, meem, seen); Parastoo has 3, so in the interface its Arabic lines fall back to the bundled Arabic face.
+
+| Arquivo | Bytes | SHA-256 |
+|---|---:|---|
+| `Parastoo-Regular.ttf` | 109152 | `97bf943e5dc2e315130e95bef9c5d2c4933f76a0abc12d024fbd507c917c671c` |
+| `Parastoo-Medium.ttf` | 109448 | `58359a7b9ca5cb9886b96a9fdb76cc678a1c35e2c81f7210ec30f8f8f7753846` |
+| `Parastoo-Bold.ttf` | 108764 | `a91ece9932396a47ca691a5b36bffb40c5fc9c20cb8070cf6cdc07dbf93120b0` |
+| `Vazirmatn-Regular.ttf` | 126728 | `443e920a022a89a93d4764a06e853342b9008fba880eb827d814160f1e459c05` |
+| `Vazirmatn-Medium.ttf` | 126812 | `31941b2f52ac7c622a801d3a3ae0f87671bc3e185a4e926a2f0e1d070941ddd2` |
+| `Vazirmatn-Bold.ttf` | 127420 | `214a28e6c3a8283e30c60cd17d31470709e2f85da6fb547dc29c56e524ea1046` |

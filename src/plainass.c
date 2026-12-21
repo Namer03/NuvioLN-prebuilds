@@ -93,7 +93,55 @@ static void append(char *dst, size_t *n, const char *s, size_t len) {
 }
 
 int plainass_arabic_bold;   /* set by assrender when NotoNaskhArabic-Bold is loaded */
-static size_t escape_text(char *dst, const char *src) {
+int plainass_persian_face;  /* Parastoo-Regular.ttf reached libass */
+int plainass_persian_bold;  /* Parastoo-Bold.ttf reached libass */
+
+/* Letters Persian has and Arabic does not: peh, tcheh, jeh, gaf, keheh,
+ * Farsi yeh (and their presentation forms). Owner 21/12/2026: Persian
+ * subtitles default to Parastoo, Arabic keeps Noto Naskh. */
+int plainass_persian_letter(unsigned cp) {
+  return cp == 0x067e || cp == 0x0686 || cp == 0x0698 || cp == 0x06af ||
+         cp == 0x06a9 || cp == 0x06cc ||
+         (cp >= 0xfb56 && cp <= 0xfb59) || (cp >= 0xfb7a && cp <= 0xfb7d) ||
+         (cp >= 0xfb8a && cp <= 0xfb8b) || (cp >= 0xfb8e && cp <= 0xfb95) ||
+         (cp >= 0xfbfc && cp <= 0xfbff);
+}
+int plainass_persian_count(const char *text) {
+  int n = 0;
+  if (!text) return 0;
+  while (*text) {
+    const unsigned char *u = (const unsigned char *)text;
+    unsigned cp = *u; int len = 1;
+    if ((*u & 0xe0) == 0xc0 && u[1]) { cp = ((*u & 31u) << 6) | (u[1] & 63u); len = 2; }
+    else if ((*u & 0xf0) == 0xe0 && u[1] && u[2]) {
+      cp = ((*u & 15u) << 12) | ((u[1] & 63u) << 6) | (u[2] & 63u); len = 3;
+    } else if ((*u & 0xf8) == 0xf0 && u[1] && u[2] && u[3]) len = 4;
+    if (plainass_persian_letter(cp)) n++;
+    text += len;
+  }
+  return n;
+}
+
+/* The face Arabic-script runs are drawn with. Scale: libass sizes a face by
+ * win ascent + descent; the alef is 0.394 of that in Naskh, 0.384 in
+ * Parastoo, 0.393 in Vazirmatn, against Inter's cap height 0.601. */
+const char *plainass_rtl_face(int persian, int *scale, int *bold) {
+  if (persian && plainass_persian_face) {
+    if (scale) *scale = 155;
+    if (bold) *bold = plainass_persian_bold;
+    return "Parastoo";
+  }
+  if (scale) *scale = 150;
+  if (bold) *bold = plainass_arabic_bold;
+  return "Noto Naskh Arabic";
+}
+
+static size_t escape_text(char *dst, const char *src, int persian) {
+  char tagIn[96], tagOut[48];
+  int scale, bold;
+  const char *face = plainass_rtl_face(persian, &scale, &bold);
+  snprintf(tagIn, sizeof tagIn, "{\\fn%s%s\\fscx%d\\fscy%d}", face, bold ? "\\b1" : "", scale, scale);
+  snprintf(tagOut, sizeof tagOut, "{\\fn%s\\fscx100\\fscy100}", bold ? "\\b" : "");
   size_t n = 0; int arabicFont = 0, lineStart = 1;
   const char *dialogueMarker = NULL;
   while (*src) {
@@ -130,10 +178,7 @@ static size_t escape_text(char *dst, const char *src) {
      * The SDK disables system font providers, so select the face explicitly.
      * Whole-event layout still shapes/BiDi-processes across these tags. */
     if (!control && arabic != arabicFont) {
-      const char *tag = arabic ? (plainass_arabic_bold ? "{\\fnNoto Naskh Arabic\\b1\\fscx150\\fscy150}"
-                                                       : "{\\fnNoto Naskh Arabic\\fscx150\\fscy150}")
-                               : (plainass_arabic_bold ? "{\\fn\\b\\fscx100\\fscy100}"
-                                                       : "{\\fn\\fscx100\\fscy100}");
+      const char *tag = arabic ? tagIn : tagOut;
       append(dst, &n, tag, strlen(tag)); arabicFont = arabic;
     }
     if (cp == '\r') { src++; continue; }
@@ -145,8 +190,7 @@ static size_t escape_text(char *dst, const char *src) {
     src += len;
   }
   if (arabicFont) {
-    const char *reset = plainass_arabic_bold ? "{\\fn\\b\\fscx100\\fscy100}" : "{\\fn\\fscx100\\fscy100}";
-    append(dst, &n, reset, strlen(reset));
+    append(dst, &n, tagOut, strlen(tagOut));
   }
   return n;
 }
@@ -168,13 +212,17 @@ char *plainass_document(const LegendaCue *cues, int count) {
      * whole-event layout across the font overrides in mixed text. */
     "Style: Default,Inter Display,48,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,130,130,80,-1\n"
     "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
-  size_t cap = sizeof header; int rtl = 0, i; char *doc, *out;
+  size_t cap = sizeof header; int rtl = 0, i, persian = 0; char *doc, *out;
   if (!cues || count <= 0 || count > 8000) return NULL;
   for (i = 0; i < count; i++) {
     size_t len = strnlen(cues[i].texto, sizeof cues[i].texto);
     if (len == sizeof cues[i].texto) return NULL;
     rtl |= plainass_has_arabic(cues[i].texto);
-    cap += escape_text(NULL, cues[i].texto) + 180u;
+    if (persian < 3) persian += plainass_persian_count(cues[i].texto);
+  }
+  persian = persian >= 3;
+  for (i = 0; i < count; i++) {
+    cap += escape_text(NULL, cues[i].texto, persian) + 180u;
   }
   if (!rtl || !(doc = malloc(cap))) return NULL;
   memcpy(doc, header, sizeof header - 1); out = doc + sizeof header - 1;
@@ -185,7 +233,7 @@ char *plainass_document(const LegendaCue *cues, int count) {
         cues[i].fim > 36000000.0) continue;
     timestamp(start, cues[i].inicio); timestamp(end, cues[i].fim);
     out += sprintf(out, "Dialogue: 0,%s,%s,Default,,0,0,0,,", start, end);
-    out += escape_text(out, cues[i].texto); *out++ = '\n';
+    out += escape_text(out, cues[i].texto, persian); *out++ = '\n';
   }
   *out = 0;
   return doc;

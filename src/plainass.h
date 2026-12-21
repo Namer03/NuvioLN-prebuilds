@@ -22,6 +22,12 @@ typedef struct {
 #define PLAIN_ASS_BOLD    64
 
 extern int plainass_arabic_bold;
+extern int plainass_persian_face, plainass_persian_bold;
+int plainass_persian_letter(unsigned cp);
+int plainass_persian_count(const char *text);
+/* Face, scale (percent) and bold for Arabic-script runs: Parastoo for
+ * Persian when loaded, else Noto Naskh Arabic. */
+const char *plainass_rtl_face(int persian, int *scale, int *bold);
 int plainass_has_arabic(const char *text);
 /* NULL for a plain LTR-only track or allocation failure; caller frees. */
 char *plainass_document(const LegendaCue *cues, int count);

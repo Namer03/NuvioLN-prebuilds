@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <math.h>
 #include <stdint.h>
 #include <time.h>
@@ -675,8 +676,13 @@ static void ass_fam_nome(const char *nome, void *u) { fontefam_por((FonteFamilia
 static void ass_fam_juntar(FonteFamilias *s, const void *dados, size_t n) {
   fontefam_nomes_com((const unsigned char *)dados, n, 0x0627, ass_fam_nome, s);
 }
+static int assVistoParastoo, assVistoVazir;
 static int ass_fam_tem(const char *familia, void *u) {
   (void)u;
+  /* Bundled faces with Arabic letters, picked in Subtitles > Style or named
+   * by the file: they draw the line themselves. */
+  if (familia && assVistoParastoo && !strcasecmp(familia, "Parastoo")) return 1;
+  if (familia && assVistoVazir && !strcasecmp(familia, "Vazirmatn")) return 1;
   return fontefam_tem(&assFamAnexadas, familia) || fontefam_tem(&assFamLocal, familia);
 }
 static size_t assBytesFontesVistas;
@@ -753,6 +759,8 @@ static int assVistoNaskh;          /* NotoNaskhArabic-Regular chegou ao libass n
 static int assNaskhBold;           /* NotoNaskhArabic-Bold chegou ao libass nesta carga (#335) */
 static int assVistoThai;           /* NotoSansThai-Regular chegou ao libass nesta carga (#369) */
 static int assVistoHebraico;       /* NotoSansHebrew-Regular chegou ao libass nesta carga (owner 25/11/2026) */
+static int assParastooBold;        /* Parastoo: Persian default (owner 21/12/2026) */
+/* assVistoParastoo, assVistoVazir: declared above ass_fam_tem. Vazirmatn: pickable subtitle family with Arabic letters */
 static char assPastaExtra[640];    /* NV_TPK: pasta de fontes baixadas (dados/fontes) */
 static void ass_fonte_da_pasta(const char *nome, const void *dados, size_t tam, void *u) {
   (void)u;
@@ -760,6 +768,9 @@ static void ass_fonte_da_pasta(const char *nome, const void *dados, size_t tam, 
   if (!strcmp(nome, "NotoNaskhArabic-Bold.ttf")) assNaskhBold = 1;
   if (!strcmp(nome, "NotoSansThai-Regular.ttf")) assVistoThai = 1;
   if (!strcmp(nome, "NotoSansHebrew-Regular.ttf")) assVistoHebraico = 1;
+  if (!strcmp(nome, "Parastoo-Regular.ttf")) assVistoParastoo = 1;
+  if (!strcmp(nome, "Parastoo-Bold.ttf")) assParastooBold = 1;
+  if (!strcmp(nome, "Vazirmatn-Regular.ttf")) assVistoVazir = 1;
   /* The UI subset shares the family name but lacks mixed-script glyphs.
    * Plain subtitles use the verified complete face; leave UI selection intact. */
   if (!strcmp(nome, "NotoNaskhArabic-Subset.ttf")) return;
@@ -791,6 +802,7 @@ static void ass_carregar_pasta_locked(void) {
   assNaskhBold = 0;
   assVistoThai = 0;
   assVistoHebraico = 0;
+  assVistoParastoo = assParastooBold = assVistoVazir = 0;
   lidas = assUsaSistema ? assrender_ler_pasta_fontes(assPastaFontes, ass_fonte_da_pasta, NULL, &ignorados) : 0;
   assVistoNaskh = 0;
   if (assPastaFontesApp[0] && (!assUsaSistema || strcmp(assPastaFontesApp, assPastaFontes)))
@@ -804,10 +816,13 @@ static void ass_carregar_pasta_locked(void) {
   if (!assVistoNaskh && assNaskhFalhou) ass_subset_naskh_locked();
 #endif
   plainass_arabic_bold = assNaskhBold;
+  plainass_persian_face = assVistoParastoo;
+  plainass_persian_bold = assParastooBold;
   fprintf(stderr, "[libass] pasta %s: %d fonte(s); %d arquivo(s) que nao sao fonte ignorado(s)\n",
           assPastaFontes, lidas, ignorados);
-  fprintf(stderr, "[libass] app fonts %s: %d font(s), Naskh=%d bold=%d\n",
-          assPastaFontesApp[0] ? assPastaFontesApp : "-", lidasApp, assVistoNaskh, assNaskhBold);
+  fprintf(stderr, "[libass] app fonts %s: %d font(s), Naskh=%d bold=%d, Parastoo=%d bold=%d, Vazirmatn=%d\n",
+          assPastaFontesApp[0] ? assPastaFontesApp : "-", lidasApp, assVistoNaskh, assNaskhBold,
+          assVistoParastoo, assParastooBold, assVistoVazir);
 }
 
 static void ass_aplicar_fontes_locked(void) {
@@ -1263,8 +1278,20 @@ static char *ass_marcar_hebraico(const char *txt) {
  * (ass_trilha_arabe) must not also remove a file's own {\fn\fscx100\fscy100}. */
 #define ASS_ARABE_INI "{nv\\fnNoto Naskh Arabic\\fscx150\\fscy150}"
 #define ASS_ARABE_FIM "{nv\\fn\\fscx100\\fscy100}"
+/* Persian tracks get Parastoo (owner 21/12/2026) at its own scale. */
+#define ASS_PERSA_INI "{nv\\fnParastoo\\fscx155\\fscy155}"
 static char *ass_marcar_arabe(const char *txt) {
   return assrender_marcar_escrita(txt, assrender_eh_arabe, ASS_ARABE_INI, ASS_ARABE_FIM);
+}
+static char *ass_marcar_persa(const char *txt) {
+  return assrender_marcar_escrita(txt, assrender_eh_arabe, ASS_PERSA_INI, ASS_ARABE_FIM);
+}
+/* Persian if the track has at least 3 letters Arabic does not use. */
+static int ass_trilha_persa(const ASS_Track *t) {
+  int i, n = 0;
+  for (i = 0; i < t->n_events && n < 3; i++)
+    if (t->events[i].Text) n += plainass_persian_count(t->events[i].Text);
+  return n >= 3;
 }
 /* Authored ASS (not the plain RTL document, which picks its fonts itself).
  * Arabic: per line, only when its Arabic letters ask for a font that is not
@@ -1281,19 +1308,20 @@ static char *ass_marcar_arabe(const char *txt) {
  * "tried all of them, still the same"). Each call first removes this rule's own marks, so a line can be
  * decided again when the fonts change (ass_trilha_arabe_refazer_locked). */
 static void ass_trilha_arabe(ASS_Track *t, int de) {
-  int i;
+  int i, persa = assVistoParastoo && ass_trilha_persa(t);
   for (i = de; i < t->n_events; i++) {
     ASS_Event *e = &t->events[i];
     const char *estilo = NULL;
     char *novo;
     if (!e->Text) continue;
     if ((novo = assrender_desmarcar_escrita(e->Text, ASS_ARABE_INI, ASS_ARABE_FIM))) { free(e->Text); e->Text = novo; }
+    if ((novo = assrender_desmarcar_escrita(e->Text, ASS_PERSA_INI, ASS_ARABE_FIM))) { free(e->Text); e->Text = novo; }
     if (assFonteRegistrada) estilo = assFamLocal.n ? assFamLocal.nomes[0] : "";
     else if (plainAplValido && (plainApl.overrides & PLAIN_ASS_FONT)) estilo = plainApl.font;
     else if (e->Style >= 0 && e->Style < authoredStyleCount && authoredStyles) estilo = authoredStyles[e->Style].FontName;
     else if (e->Style >= 0 && e->Style < t->n_styles) estilo = t->styles[e->Style].FontName;
     if (!assrender_arabe_sem_fonte(e->Text, estilo, ass_fam_tem, NULL)) continue;
-    if (!(novo = ass_marcar_arabe(e->Text))) continue;
+    if (!(novo = persa ? ass_marcar_persa(e->Text) : ass_marcar_arabe(e->Text))) continue;
     free(e->Text); e->Text = novo;
   }
 }
@@ -1302,7 +1330,7 @@ static void ass_trilha_escritas(ASS_Track *t, int de, int simples) {
   if (assVistoThai) ass_trilha_marcar(t, de, assrender_marcar_tailandes);
   if (simples) return;
   if (assVistoHebraico) ass_trilha_marcar(t, de, ass_marcar_hebraico);
-  if (assVistoNaskh) ass_trilha_arabe(t, de);
+  if (assVistoNaskh || assVistoParastoo) ass_trilha_arabe(t, de);
 }
 
 /* The user's Border on a libass Style (owner 14/11/2026, ring 16/11/2026).
@@ -1333,6 +1361,62 @@ static void ass_borda_estilo(ASS_Style *s, const PlainAssStyle *p, int resY, dou
 }
 
 static unsigned assTrackStyleVer;
+
+/* Plain RTL documents carry plainass's tags for Arabic-script runs (Noto Naskh,
+ * or Parastoo for Persian). A subtitle family picked in Subtitles > Style
+ * that has those letters (Vazirmatn, Parastoo) draws them instead; picking
+ * another family goes back to the document's own face. Runs on every
+ * (re)load and style change, never per frame. */
+static void ass_rigid_clear(void);
+static void ass_rigid_free_ctx_locked(void);
+static void ass_tag_rtl(char *in, size_t nIn, char *out, size_t nOut, const char *face, int escala, int bold) {
+  snprintf(in, nIn, "{\\fn%s%s\\fscx%d\\fscy%d}", face, bold ? "\\b1" : "", escala, escala);
+  snprintf(out, nOut, "{\\fn%s\\fscx100\\fscy100}", bold ? "\\b" : "");
+}
+static char *ass_trocar_texto(const char *txt, const char *de, const char *para) {
+  size_t nd = strlen(de), np = strlen(para), n = 0, cap;
+  const char *q; char *out, *o;
+  for (q = txt; (q = strstr(q, de)); q += nd) n++;
+  if (!n) return NULL;
+  cap = strlen(txt) + n * (np > nd ? np - nd : 0) + 1;
+  if (!(out = (char *)malloc(cap))) return NULL;
+  for (o = out; (q = strstr(txt, de)); txt = q + nd) {
+    memcpy(o, txt, (size_t)(q - txt)); o += q - txt;
+    memcpy(o, para, np); o += np;
+  }
+  strcpy(o, txt);
+  return out;
+}
+static void ass_plain_rtl_face_locked(const char *estilo) {
+  char inQ[96], outQ[48], inA[96], outA[48];
+  int persa = 0, escala, bold, i, k, mudou = 0;
+  const char *face;
+  if (!assTrack) return;
+  for (i = 0; i < assTrack->n_events && persa < 3; i++)
+    if (assTrack->events[i].Text) persa += plainass_persian_count(assTrack->events[i].Text);
+  persa = persa >= 3;
+  if (estilo && assVistoVazir && !strcasecmp(estilo, "Vazirmatn")) { face = "Vazirmatn"; escala = 150; bold = 0; }
+  else if (estilo && assVistoParastoo && !strcasecmp(estilo, "Parastoo")) { face = "Parastoo"; escala = 155; bold = 0; }
+  else face = plainass_rtl_face(persa, &escala, &bold);
+  ass_tag_rtl(inQ, sizeof inQ, outQ, sizeof outQ, face, escala, bold);
+  for (k = 0; k < 5; k++) {
+    /* Every face a run can carry now: the document's two, and the two picked ones. */
+    static const char *const FACES[] = { "Noto Naskh Arabic", "Parastoo", "Parastoo", "Vazirmatn", "Noto Naskh Arabic" };
+    static const int ESC[] = { 150, 155, 155, 150, 150 };
+    int b = k == 0 ? plainass_arabic_bold : k == 1 ? plainass_persian_bold : 0;
+    if (k == 4) b = 0;   /* Naskh without its Bold */
+    ass_tag_rtl(inA, sizeof inA, outA, sizeof outA, FACES[k], ESC[k], b);
+    if (!strcmp(inA, inQ)) continue;
+    for (i = 0; i < assTrack->n_events; i++) {
+      ASS_Event *e = &assTrack->events[i];
+      char *novo;
+      if (!e->Text || !strstr(e->Text, inA)) continue;
+      if ((novo = ass_trocar_texto(e->Text, inA, inQ))) { free(e->Text); e->Text = novo; mudou = 1; }
+      if (strcmp(outA, outQ) && (novo = ass_trocar_texto(e->Text, outA, outQ))) { free(e->Text); e->Text = novo; }
+    }
+  }
+  if (mudou) { ass_rigid_free_ctx_locked(); ass_rigid_clear(); }
+}
 
 static void ass_plain_style_locked(const PlainAssStyle *p) {
   ASS_Style *s;
@@ -1409,6 +1493,7 @@ static void ass_plain_style_locked(const PlainAssStyle *p) {
   ass_set_selective_style_override_enabled(assRenderer, 0);
   ass_set_selective_style_override(assRenderer, s);
   ass_set_selective_style_override_enabled(assRenderer, ASS_OVERRIDE_BIT_MARGINS);
+  ass_plain_rtl_face_locked(p->font);
   plainApl = *p; plainAplValido = 1; assTrackStyleVer++;
 }
 
@@ -5644,7 +5729,7 @@ void assrender_aliviar(void) {
  * attached fonts arriving late): decide each Arabic line again (Noto Naskh
  * on or off) and drop the images drawn with the old choice. assTrava held. */
 static int ass_trilha_arabe_refazer_locked(void) {
-  if (!assTrack || !assVistoNaskh || __atomic_load_n(&assTextoSimples, __ATOMIC_ACQUIRE)) return 0;
+  if (!assTrack || !(assVistoNaskh || assVistoParastoo) || __atomic_load_n(&assTextoSimples, __ATOMIC_ACQUIRE)) return 0;
   ass_trilha_arabe(assTrack, 0);
   ass_rigid_free_ctx_locked();
   ass_rigid_clear();

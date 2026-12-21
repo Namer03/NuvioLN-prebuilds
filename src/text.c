@@ -146,7 +146,8 @@ static unsigned char tentouLegendaLGCam[TXT_NCAM][TXT_LEG_N];
 #define tentouLegendaLG (tentouLegendaLGCam[camada])
 const char *const TXT_FAMILIAS_PT[TXT_FAMILIA_N] = {
   "Inter", "LG Display", "Droid Sans", "Montserrat", "Roboto",
-  "Atkinson Hyperlegible Next", "JetBrains Sans", "Plus Jakarta Sans"
+  "Atkinson Hyperlegible Next", "JetBrains Sans", "Plus Jakarta Sans",
+  "Vazirmatn", "Parastoo"
 };
 
 static Entrada cache[MAX_LINHAS];
@@ -1360,6 +1361,12 @@ int txt_iniciar(const char *dirRecursos, float escala) {
   snprintf(caminhoPeso[TXT_FAMILIA_JAKARTA][0], 512, "%sfonts/PlusJakartaSans-Regular.ttf", base);
   snprintf(caminhoPeso[TXT_FAMILIA_JAKARTA][1], 512, "%sfonts/PlusJakartaSans-Medium.ttf", base);
   snprintf(caminhoPeso[TXT_FAMILIA_JAKARTA][2], 512, "%sfonts/PlusJakartaSans-Bold.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_VAZIRMATN][0], 512, "%sfonts/Vazirmatn-Regular.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_VAZIRMATN][1], 512, "%sfonts/Vazirmatn-Medium.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_VAZIRMATN][2], 512, "%sfonts/Vazirmatn-Bold.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_PARASTOO][0], 512, "%sfonts/Parastoo-Regular.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_PARASTOO][1], 512, "%sfonts/Parastoo-Medium.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_PARASTOO][2], 512, "%sfonts/Parastoo-Bold.ttf", base);
   snprintf(caminhoMono[0], 512, "%sfonts/JetBrainsMonoNL-Regular.ttf", base);
   snprintf(caminhoMono[1], 512, "%sfonts/JetBrainsMonoNL-SemiBold.ttf", base);
   snprintf(caminhoMono[2], 512, "%sfonts/Montserrat-ExtraLight-Relogio.ttf", base);
