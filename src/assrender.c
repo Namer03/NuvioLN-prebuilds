@@ -786,7 +786,7 @@ static void ass_subset_naskh_locked(void) {
 }
 #endif
 static void ass_carregar_pasta_locked(void) {
-  int ignorados = 0, lidas;
+  int ignorados = 0, lidas, lidasApp = 0;
   if (!assLib || !assPastaFontes[0]) return;
   assNaskhBold = 0;
   assVistoThai = 0;
@@ -794,7 +794,7 @@ static void ass_carregar_pasta_locked(void) {
   lidas = assUsaSistema ? assrender_ler_pasta_fontes(assPastaFontes, ass_fonte_da_pasta, NULL, &ignorados) : 0;
   assVistoNaskh = 0;
   if (assPastaFontesApp[0] && (!assUsaSistema || strcmp(assPastaFontesApp, assPastaFontes)))
-    assrender_ler_pasta_fontes(assPastaFontesApp, ass_fonte_da_pasta, NULL, NULL);
+    lidasApp = assrender_ler_pasta_fontes(assPastaFontesApp, ass_fonte_da_pasta, NULL, NULL);
 #ifdef NV_TPK
   /* O res/ do .tpk e o da INSTALACAO (a auto-atualizacao troca so a .so), entao
    * o NotoNaskhArabic-Regular.ttf, novo na 2.0.2, falta em quem atualizou por
@@ -806,6 +806,8 @@ static void ass_carregar_pasta_locked(void) {
   plainass_arabic_bold = assNaskhBold;
   fprintf(stderr, "[libass] pasta %s: %d fonte(s); %d arquivo(s) que nao sao fonte ignorado(s)\n",
           assPastaFontes, lidas, ignorados);
+  fprintf(stderr, "[libass] app fonts %s: %d font(s), Naskh=%d bold=%d\n",
+          assPastaFontesApp[0] ? assPastaFontesApp : "-", lidasApp, assVistoNaskh, assNaskhBold);
 }
 
 static void ass_aplicar_fontes_locked(void) {
