@@ -933,7 +933,10 @@ static void ass_iniciar_locked(int sistema) {
     assrender_pasta_fontes_app(base, 0, assPastaFontesApp, sizeof assPastaFontesApp);
 #endif
     if (base) SDL_free(base);
-#ifdef NV_TPK
+#if defined(NV_TPK) || defined(NV_ANDROID)
+    /* Android: SDL_GetBasePath e NULL, entao a conta acima dava deploy/app/fonts
+     * (inexistente) e a legenda simples (SRT) ficava sem fonte nenhuma no libass:
+     * arabe/persa em quadradinhos. A pasta certa e a extraida (<arte>/../fonts). */
     if (fontDir[0] && strstr(fontDir, "/../fonts")) snprintf(assPastaFontesApp, sizeof assPastaFontesApp, "%s", fontDir);
 #endif
   }
